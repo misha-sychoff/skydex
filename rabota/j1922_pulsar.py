@@ -413,26 +413,34 @@ def nicer():
         u = (s["f"] * e + .5 * s["fdot"] * (e - s["t0"]) ** 2 + a0 / 2 / np.pi) % 1
         ph += np.bincount((u * 32).astype(int) % 32, minlength=32)
     res["profile"] = ph.tolist()
-    res["tone"] = []
-    for p in PP:
-        o = tone(p["x"], s["f"])
-        if o[2] > 16:
-            res["tone"].append((float(((p["x"].mean() - s["Ta"]) / s["P"]) % 1),) + tuple(map(float, o)))
-    print(len(res["tone"]), "pieces with a single tone stronger than 16")
+    turn = np.array([((p["x"].mean() - s["Ta"]) / s["P"]) % 1 for p in PP])
+    res["tone"] = []                                                     # the frequency along the orbit, 12 parts of the orbit
+    for i in range(12):
+        g = np.flatnonzero((turn * 12).astype(int) == i)
+        o = tone([PP[j]["x"] for j in g], s["f"])
+        w = np.array([len(PP[j]["x"]) for j in g])
+        res["tone"].append((float((turn[g] * w).sum() / w.sum()),) + tuple(map(float, o)) + (len(g),))
+        print("orbit %.3f: %+6.2f +- %.2f mHz, summed power %.1f of %d pieces" % res["tone"][-1])
     json.dump(res, open(OUT, "w"), default=float)
 
 
-def tone(x, f, width=0.025, step=1e-4):
-    """Strongest frequency within +- width of f in one piece, no orbit removed: offset in mHz, its error, power."""
-    d = np.arange(-width, width, step)
-    m = x.mean()
-    b = ((x - m) * 4).astype(int)
-    z = np.exp(-2j * np.pi * ((f * x) % 1.0))
-    H = np.bincount(b - b.min(), z.real) + 1j * np.bincount(b - b.min(), z.imag)
-    t = (np.arange(len(H)) + b.min() + .5) / 4
-    P = 2 * np.abs(np.exp(-2j * np.pi * d[:, None] * t[None]) @ H) ** 2 / len(x)
-    i = int(P.argmax())
-    return 1e3 * d[i], 1e3 * np.sqrt(3 / P[i]) / np.pi / (x.max() - x.min()), P[i]
+def tone(xs, f, width=0.025, step=1e-4):
+    """Strongest common frequency of several pieces within +- width of f, no orbit removed: offset, 1-sigma error (mHz), power."""
+    d = np.arange(-width, width + step / 2, step)
+    S = np.zeros(len(d))
+    for x in xs:
+        b = ((x - x.mean()) * 4).astype(int)
+        z = np.exp(-2j * np.pi * ((f * x) % 1.0))
+        H = np.bincount(b - b.min(), z.real) + 1j * np.bincount(b - b.min(), z.imag)
+        t = (np.arange(len(H)) + b.min() + .5) / 4
+        S += 2 * np.abs(np.exp(-2j * np.pi * d[:, None] * t[None]) @ H) ** 2 / len(x)
+    i = int(S.argmax())
+    lo, hi = i, i
+    while lo > 0 and S[lo] > S[i] - 1:
+        lo -= 1
+    while hi < len(d) - 1 and S[hi] > S[i] - 1:
+        hi += 1
+    return 1e3 * d[i], 1e3 * (d[hi] - d[lo]) / 2, S[i]
 
 
 def rxte_piece(name, day="4311", lo=1, hi=16):
@@ -464,10 +472,10 @@ def rxte():
     print(f"RXTE 91430-01-02-00: {len(ev[0])} events in {ev[0][-1]:.0f} s; best power {-m.fun:.1f} after {G.size} trials (p = {G.size * np.exp(m.fun / 2):.1e}); f - f(NICER) = {df:+.1e} Hz")
     fx = max((pw(ev[0], t, f), t) for t in np.arange(Ta - 60, Ta + 61, 2.0))
     print(f"frequency fixed at the NICER value: power {fx[0]:.1f}")
-    print("orbit size changed:", {a: round(max(pw(ev[0], t, f + d, a) for t in np.arange(Ta - 200, Ta + 201, 25.0) for d in dfs), 1) for a in (0.0, .03, .04, round(A, 4), .054, .064)})
+    print("orbit size changed:", {a: round(float(max(pw(ev[0], t, f + d, a) for t in np.arange(Ta - 200, Ta + 201, 25.0) for d in dfs)), 1) for a in (0.0, .03, .04, round(A, 4), .054, .064)})
     print("next 337 s, nothing fitted:", round(pw(ev[1], Ta, f + df), 1))
     print("half and double frequency:", round(pw(ev[0], Ta, (f + df) / 2), 1), round(pw(ev[0], Ta, 2 * (f + df)), 1))
-    print("detectors:", {int(k): round(pw((S[0][0] - x0)[sel[0] & (S[0][2] == k)], Ta, f + df), 1) for k in np.unique(S[0][2])})
+    print("detectors:", {int(k): round(float(pw((S[0][0] - x0)[sel[0] & (S[0][2] == k)], Ta, f + df)), 1) for k in np.unique(S[0][2])})
     rng = np.random.default_rng(4)
     other = [max(pw(ev[0], t, f + d) for t in T[::2]) for d in rng.uniform(5, 60, 16) * rng.choice([-1, 1], 16)]
     print("16 other frequencies, best of", len(T[::2]), "orbital phases:", np.round(other, 1))
@@ -477,15 +485,16 @@ def rxte():
     r["rxte"] = dict(power=-m.fun, trials=int(G.size), f=f + df, tasc_mjd_tdb=tasc, orbits=N, period_linked=(r["tasc_mjd_tdb"] - tasc) * 86400 / round(N),
                      phase_scan=[T.tolist(), G.max(1).tolist()], second=pw(ev[1], Ta, f + df))
     cut = [ev[0][(ev[0] >= a) & (ev[0] < a + ev[0][-1] / 6)] for a in np.arange(6) * ev[0][-1] / 6] + [ev[1]]
-    r["rxte"]["tone"] = [(float(((x.mean() - Ta) / P) % 1),) + tuple(map(float, tone(x, f))) for x in cut]
+    r["rxte"]["tone"] = [(float(((x.mean() - Ta) / P) % 1),) + tuple(map(float, tone([x], f))) + (1,) for x in cut]
+    for o in r["rxte"]["tone"]:
+        print("RXTE, orbit %.3f: %+6.2f +- %.2f mHz, power %.1f" % o[:4])
     json.dump(r, open(OUT, "w"), default=float)
     with open("doppler.csv", "w") as F:
         F.write("orbit,nicer_mhz,rxte_mhz,error,model_mhz\n")
         for o in r["tone"]:
-            F.write("%.4f,%.2f,,%.2f,\n" % o[:3])
+            F.write("%.4f,%.2f,,%.2f,\n" % tuple(o[:3]))
         for o in r["rxte"]["tone"]:
-            if o[3] > 16:
-                F.write("%.4f,,%.2f,%.2f,\n" % o[:3])
+            F.write("%.4f,,%.2f,%.2f,\n" % tuple(o[:3]))
         for o in np.linspace(0, 1, 61):
             F.write("%.4f,,,,%.3f\n" % (o, -1e3 * f * A * 2 * np.pi / P * np.cos(2 * np.pi * o)))
 
