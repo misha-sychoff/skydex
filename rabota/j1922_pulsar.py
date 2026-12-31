@@ -99,14 +99,15 @@ def one_nicer(path):
         return obs, None, repr(e)
     if len(ev) == 0:
         return obs, None, "empty"
-    t = ev["TIME"].astype(float)
+    zero = float(h.get("TIMEZERO", 0))                                  # -1 s in NICER event files, 0 in the orbit files
+    t = ev["TIME"].astype(float) + zero
     k = np.argsort(t, kind="stable")
     xyz = np.stack([o["X"], o["Y"], o["Z"]], 1).astype(float) if "X" in o.dtype.names else o["POSITION"].astype(float)
     if np.median(np.linalg.norm(xyz, axis=1)) > 1e6:
         xyz = xyz / 1000
     grid = np.arange(max(np.floor(t.min()) - 1, o["TIME"].min()), min(t.max() + 2, o["TIME"].max()), 1.0)
     corr = np.interp(t[k], grid, bary(grid, o["TIME"].astype(float), xyz, NICER_REF))
-    g = np.stack([gti["START"], gti["STOP"]], 1).astype(float)
+    g = np.stack([gti["START"], gti["STOP"]], 1).astype(float) + zero
     return obs, dict(t=t[k], c=corr, pi=ev["PI"][k].astype(int), det=ev["DET_ID"][k].astype(int), gti=g), "ok"
 
 
@@ -269,22 +270,26 @@ def refine(D, P, A, Ta, f):
     c0 = float((D.t * D.n).sum() / D.n.sum())
     X = D.t - c0
 
-    def Z2(v):
-        F = D.amp(v[0], v[1] / 100, Ta + v[2], f)
-        return -2 * abs((F * np.exp(-2j * np.pi * (v[3] * 1e-6 * X + .5e-14 * v[4] * X * X))).sum()) ** 2 / D.n.sum()
+    # one phase for the whole outburst: grid in spin and spin change, then least squares on the phases of the pieces
+    n1, n2 = np.arange(df - 6e-7, df + 6e-7, 1e-8), np.arange(-8e-14, 8.1e-14, 5e-15)
+    E = np.exp(-2j * np.pi * (n1[:, None, None] * X + .5 * n2[None, :, None] * X * X))
 
-    best = None
-    for nd in (0.0, 3.0, -3.0):
-        for d0 in np.arange(df - 3e-7, df + 3.1e-7, 1e-7):
-            v = np.r_[q, d0 * 1e6, nd]
-            for st in ((.004, .006, 3.0, .03, 3.0), (.002, .003, 1.5, .01, 1.5)):
-                r = minimize(Z2, v, method="Nelder-Mead", options=dict(maxfev=230, xatol=1e-7, fatol=1e-4,
-                             initial_simplex=[v] + [v + np.eye(5)[j] * s for j, s in enumerate(st)]))
-                v = r.x
-            if best is None or r.fun < best.fun:
-                best = r
-    v = best.x
-    s = dict(P=v[0], A=v[1] / 100, Ta=Ta + v[2], f=f + v[3] * 1e-6, fdot=v[4] * 1e-14, t0=c0, Z2=-best.fun)
+    def all_joined(q, full=False):
+        Z = 2 * np.abs(E @ D.amp(q[0], q[1] / 100, Ta + q[2], f)) ** 2 / D.n.sum()
+        i = np.unravel_index(Z.argmax(), Z.shape)
+        return (Z[i], n1[i[0]], n2[i[1]]) if full else -Z[i]
+
+    r = minimize(all_joined, q, method="Nelder-Mead", options=dict(maxfev=160, xatol=1e-7, fatol=.02,
+                 initial_simplex=[q, q + [.01, 0, 0], q + [0, .006, 0], q + [0, 0, 3.0]]))
+    q = r.x
+    Z, d0, nd = all_joined(q, True)
+    s = dict(P=q[0], A=q[1] / 100, Ta=Ta + q[2], f=f + d0, fdot=nd, t0=c0)
+    for _ in range(6):
+        b = errors(D, s)[5]
+        s.update(f=s["f"] + b[1], fdot=s["fdot"] + b[2], A=s["A"] + b[3], Ta=s["Ta"] + b[4], P=s["P"] + b[5])
+    F = D.amp(s["P"], s["A"], s["Ta"], s["f"]) * np.exp(-1j * np.pi * s["fdot"] * X * X)
+    s["Z2"] = 2 * abs(F.sum()) ** 2 / D.n.sum()
+    print(f"whole outburst joined: Z2 = {s['Z2']:.1f} (noise 2)")
     return s, sc
 
 
@@ -301,7 +306,7 @@ def design(X, s, ecc=False):
 def errors(D, s, ecc=False):
     """1-sigma errors from the phases of the pieces, scaled by sqrt(reduced chi2) of the day-by-day phases."""
     X = D.t - s["t0"]
-    F = D.amp(s["P"], s["A"], s["Ta"], s["f"]) * np.exp(2j * np.pi * s["f"] * 0) * np.exp(-1j * np.pi * s["fdot"] * X * X)
+    F = D.amp(s["P"], s["A"], s["Ta"], s["f"]) * np.exp(-1j * np.pi * s["fdot"] * X * X)
     F = F * np.exp(-1j * np.angle(F.sum()))
     a = abs(F.sum()) / D.n.sum()
     M = design(X, s, ecc)
@@ -405,10 +410,29 @@ def nicer():
     for i in range(len(D.n)):
         x = D.x[D.ofs[i]:D.ofs[i + 1]]
         e = x - s["A"] * np.sin(2 * np.pi * (x - s["Ta"]) / s["P"])
-        u = (s["f"] * e + .5 * s["fdot"] * (e - s["t0"]) ** 2 - a0 / 2 / np.pi * -1) % 1
+        u = (s["f"] * e + .5 * s["fdot"] * (e - s["t0"]) ** 2 + a0 / 2 / np.pi) % 1
         ph += np.bincount((u * 32).astype(int) % 32, minlength=32)
     res["profile"] = ph.tolist()
+    res["tone"] = []
+    for p in PP:
+        o = tone(p["x"], s["f"])
+        if o[2] > 16:
+            res["tone"].append((float(((p["x"].mean() - s["Ta"]) / s["P"]) % 1),) + tuple(map(float, o)))
+    print(len(res["tone"]), "pieces with a single tone stronger than 16")
     json.dump(res, open(OUT, "w"), default=float)
+
+
+def tone(x, f, width=0.025, step=1e-4):
+    """Strongest frequency within +- width of f in one piece, no orbit removed: offset in mHz, its error, power."""
+    d = np.arange(-width, width, step)
+    m = x.mean()
+    b = ((x - m) * 4).astype(int)
+    z = np.exp(-2j * np.pi * ((f * x) % 1.0))
+    H = np.bincount(b - b.min(), z.real) + 1j * np.bincount(b - b.min(), z.imag)
+    t = (np.arange(len(H)) + b.min() + .5) / 4
+    P = 2 * np.abs(np.exp(-2j * np.pi * d[:, None] * t[None]) @ H) ** 2 / len(x)
+    i = int(P.argmax())
+    return 1e3 * d[i], 1e3 * np.sqrt(3 / P[i]) / np.pi / (x.max() - x.min()), P[i]
 
 
 def rxte_piece(name, day="4311", lo=1, hi=16):
@@ -452,7 +476,18 @@ def rxte():
     print(f"ascending node MJD {tasc:.5f} TDB; orbits to 2024: {N:.3f} +- {abs(N) * r['period_err'] / P:.3f}")
     r["rxte"] = dict(power=-m.fun, trials=int(G.size), f=f + df, tasc_mjd_tdb=tasc, orbits=N, period_linked=(r["tasc_mjd_tdb"] - tasc) * 86400 / round(N),
                      phase_scan=[T.tolist(), G.max(1).tolist()], second=pw(ev[1], Ta, f + df))
+    cut = [ev[0][(ev[0] >= a) & (ev[0] < a + ev[0][-1] / 6)] for a in np.arange(6) * ev[0][-1] / 6] + [ev[1]]
+    r["rxte"]["tone"] = [(float(((x.mean() - Ta) / P) % 1),) + tuple(map(float, tone(x, f))) for x in cut]
     json.dump(r, open(OUT, "w"), default=float)
+    with open("doppler.csv", "w") as F:
+        F.write("orbit,nicer_mhz,rxte_mhz,error,model_mhz\n")
+        for o in r["tone"]:
+            F.write("%.4f,%.2f,,%.2f,\n" % o[:3])
+        for o in r["rxte"]["tone"]:
+            if o[3] > 16:
+                F.write("%.4f,,%.2f,%.2f,\n" % o[:3])
+        for o in np.linspace(0, 1, 61):
+            F.write("%.4f,,,,%.3f\n" % (o, -1e3 * f * A * 2 * np.pi / P * np.cos(2 * np.pi * o)))
 
 
 if __name__ == "__main__":
