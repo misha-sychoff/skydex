@@ -2,7 +2,7 @@
 import os,sys,re,time,json,struct,numpy as np,requests,warnings; warnings.filterwarnings('ignore')
 from concurrent.futures import ThreadPoolExecutor
 UA={'User-Agent':'python-requests (citizen astronomy research)'}
-NC=45056; GK=1024
+NC=45056; GK=1024; SEM=None
 def shapka(b):
     p=0; O={}
     def st():
@@ -80,13 +80,17 @@ def poisk(VP,H,sos,por=8.,maks=200):
 def tochka(L,pot=13,podlog=None,vern=False):
     """L: [(luch-uzel, ra, dec, url)] odnoj polosy odnogo navedeniya"""
     ses=requests.Session(); ses.mount('http://',requests.adapters.HTTPAdapter(pool_maxsize=pot)); t0=time.time()
-    with ThreadPoolExecutor(pot) as ex: R=list(ex.map(lambda x: chit(x[3],ses),L))
+    if SEM is not None: SEM.acquire()
+    try:
+        with ThreadPoolExecutor(pot) as ex: R=list(ex.map(lambda x: chit(x[3],ses),L))
+    finally:
+        if SEM is not None: SEM.release()
     t1=time.time(); nn=[a.shape[1] for a,H in R if a is not None]; nm=int(np.median(nn)) if nn else 0; tt=[H['tstart'] for a,H in R if a is not None]; tm=np.median(tt) if tt else 0
     ok=[k for k,(a,H) in enumerate(R) if a is not None and a.shape[1]>=max(60,.93*nm) and abs(H['tstart']-tm)*86400<.3]
     if len(ok)<8: return None,dict(luchej=len(ok),t=t1-t0)
     nt=min(R[k][0].shape[1] for k in ok); H=R[ok[0]][1]; ra=np.radians([L[k][1] for k in ok]); de=np.radians([L[k][2] for k in ok]); c=np.sin(de)[:,None]*np.sin(de)+np.cos(de)[:,None]*np.cos(de)*np.cos(ra[:,None]-ra); sos=np.degrees(np.arccos(np.clip(c,-1,1)))<.6
-    vv=podlog([R[k][0] for k in ok],H,nt) if podlog else None; S=np.empty((2,len(ok),NC),np.float32); V=np.empty((2,len(ok),nt,NC),np.float32); fon=[]
+    vv=podlog([R[k][0] for k in ok],H,nt) if podlog else None; S=np.empty((2,len(ok),NC),np.float32); V=np.empty((2,len(ok),nt-4,NC),np.float32); fon=[]
     for j,k in enumerate(ok):
-        for q in (0,1): S[q,j],V[q,j]=norm(R[k][0][q,:nt])
+        for q in (0,1): S[q,j],V[q,j]=norm(R[k][0][q,2:nt-2])
         fon.append([round(float(np.median(R[k][0][q])),0) for q in (0,1)]); R[k]=(None,R[k][1])
     t2=time.time(); ev,no=poisk(V,H,sos); inf=dict(luchej=len(ok),nt=nt,tst=round(float(H['tstart']),6),ist=H['source_name'],fch=H['fch1'],n=no,fon=fon,uz=[L[k][0] for k in ok],kach=round(t1-t0,1),nrm=round(t2-t1,1),psk=round(time.time()-t2,1),podlog=vv); return ([(L[ok[e[1]]][0],)+e for e in ev],inf)+((S,V,H,ok,sos),)*bool(vern)

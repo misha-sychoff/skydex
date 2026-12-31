@@ -2,6 +2,7 @@
 import os,sys,json,time,hashlib,numpy as np,pandas as pd; os.environ['OMP_NUM_THREADS']='1'
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import luch
 from multiprocessing import get_context
+def nach(s): luch.SEM=s
 VY=sys.argv[2]; POT=int(sys.argv[5]) if len(sys.argv)>5 else 8
 def fals(kl):
     h=int(hashlib.md5(('308'+kl).encode()).hexdigest(),16)
@@ -30,7 +31,8 @@ if __name__=='__main__':
             try: d=json.loads(l); gt.add(d['kl']) if d.get('ev') is not None or d['inf'].get('luchej') is not None else None
             except Exception: pass
     T=pd.read_parquet(sys.argv[1]).sort_values(['ord','kl','uz']); k,n=map(int,sys.argv[4].split('/')); G=[(kl,[(r.uz,float(r.ra),float(r.dec),r.url) for r in g.itertuples()]) for kl,g in T.groupby('kl',sort=False)]; N=len(G); G=[g for i,g in enumerate(G) if i%n==k and g[0] not in gt]; print('edinic',N,'mne',len(G),flush=True); t0=time.time(); ne=0
-    with get_context('spawn').Pool(int(sys.argv[3]),maxtasksperchild=25) as p, open(fj,'a') as F:
+    cx=get_context('spawn'); sm=cx.Semaphore(int(os.environ.get('NKACH','3')))
+    with cx.Pool(int(sys.argv[3]),initializer=nach,initargs=(sm,),maxtasksperchild=25) as p, open(fj,'a') as F:
         for i,o in enumerate(p.imap_unordered(odin,G)):
             F.write(json.dumps(o)+'\n'); F.flush(); ne+=len(o['ev'] or [])
             if i%10==9 or i+1==len(G): print(time.strftime('%H:%M:%S',time.gmtime()),i+1,'iz',len(G),'sobytij',ne,'posl',o['kl'],o['t'],o['inf'].get('kach'),o['inf'].get('nrm'),o['inf'].get('psk'),o['inf'].get('osh',''),'ostalos ch %.1f'%((time.time()-t0)/(i+1)*(len(G)-i-1)/3600),flush=True)
