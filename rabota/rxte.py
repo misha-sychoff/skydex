@@ -1,13 +1,13 @@
 # N315 rxte.py <spisok.parquet> <papka> <processov> [istochnik|vse] : summy spektrov moshchnosti po vsemu arhivu RXTE, okna do 1 Gc (kak volchok2 dlya NICER)
-import sys,os,json,time,zlib,numpy as np,pandas as pd,requests
+import sys,os,re,json,time,zlib,numpy as np,pandas as pd,requests
 from multiprocessing import get_context
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import nic
 import volchok2 as v2
 from volchok2 import skan,TT,LO,HI,NC,FS
 import scipy.fft as sf
 B0='https://nasa-heasarc.s3.amazonaws.com/'; REF=49353+.000696574074
-def nach():
-    global S,GZ,ZZ; from requests.adapters import HTTPAdapter
+def nach(sm):
+    global S,GZ,ZZ,SM; SM=sm; from requests.adapters import HTTPAdapter
     S=requests.Session(); S.mount('https://',HTTPAdapter(max_retries=4)); S.headers.update({'User-Agent':'python-requests (citizen astronomy research)'}); z=np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)),'zemx.npz')); GZ,ZZ=z['g'],z['z']
 def vzyat(k):
     for po in range(4):
@@ -24,7 +24,7 @@ def fajl(b):
     if not e: return None
     h,a=e[0][1],e[0][2]; z=float(h.get('TIMEZERO',0) or 0); nm=[n for n in a.dtype.names if n.upper()=='TIME'][0]; t=a[nm].astype('f8')+z; g=[x[2] for x in T if x[0].startswith('GTI')]
     G=np.concatenate([np.stack([x[x.dtype.names[0]].astype('f8'),x[x.dtype.names[1]].astype('f8')],1) for x in g[:1]])+z if g and len(g[0]) else np.zeros((0,2)); st=float(h.get('TIMEDEL',0) or 0)
-    return t+st*.5,a['PHA'].astype(np.int16),a['PCUID'].astype(np.int8),G,st,h.get('DATAMODE','')
+    return t+np.random.default_rng(len(t)).random(len(t))*st,a['PHA'].astype(np.int16),a['PCUID'].astype(np.int8),G,st,h.get('DATAMODE','')
 def orbity(p,ob,t0,t1):
     O=[]
     for d in range(int(t0//86400),int(t1//86400)+1):
@@ -40,20 +40,18 @@ def kuski(r,TK=512,mn=60):
     """-> [(a0,dlina,x baricentr. ot a0,PHA)], vspleski vyrezany; mody s raznymi kanalami skladyvayutsya, esli ne povtoryayut drug druga"""
     from scipy.interpolate import CubicSpline
     E=[]; md=[]
-    ks=list(r['keys']); gx=[k for k in ks if '/GX_' in k]
-    if gx: ks=gx                                                      # GoodXenon soderzhit vse sobytiya
-    for k in ks:
+    for k in r['keys']:
         b=vzyat(k)
         if b is None: continue
-        q=fajl(b)
+        q=fajl(b); del b
         if q is None or len(q[0])<200 or q[4]>.0003: continue
-        E.append(q); md.append(q[5])
+        m=re.match(r'E_\d+us_\d+[MB]_(\d+)_',q[5]); E.append((int(m.group(1)) if m else 0,q[4],float(q[0].min()),float(q[0].max()),q)); md.append(q[5])
     if not E: return [],md
-    # odno i to zhe vremya v dvuh modah s odinakovymi kanalami ne schitat' dvazhdy: beryom modu s bol'shim chislom sobytij, vtoruyu - tol'ko esli eyo PHA/rezhim drugoj
-    E.sort(key=lambda q:-len(q[0])); V=[]
-    for q in E:
-        dub=any(min(q[0][-1],w[0][-1])-max(q[0][0],w[0][0])>30 and (('_0_1s' in q[5] and '_0_1s' in w[5]) or 'Good' in w[5]) for w in V)
-        if not dub: V.append(q)
+    # raznye rezhimy pishut odni i te zhe fotony: gde fajly perekryvayutsya po vremeni, ostayotsya tot, chto nachinaetsya s men'shego kanala
+    E.sort(key=lambda x:x[:3]); V=[]
+    for c0,st,a_,b_,q in E:
+        if all(min(b_,w[1])-max(a_,w[0])<=30 for w in V): V.append((a_,b_,q))
+    V=[w[2] for w in V]
     t=np.concatenate([q[0] for q in V]); ph=np.concatenate([q[1] for q in V]); G=np.concatenate([q[3] if len(q[3]) else np.array([[q[0][0],q[0][-1]]]) for q in V]); i=np.argsort(t,kind='stable'); t,ph=t[i],ph[i]
     n=nic.napr(r['ra'],r['dec']); o=orbity(r['pap'],r['ob'],t[0],t[-1])
     if o is None: return [],md+['net orbity']
@@ -76,7 +74,8 @@ def kuski(r,TK=512,mn=60):
             w=np.minimum(np.arange(a0,a1+1.5,1.),o[0][-1]); c=rI(w)+rE(w); O.append((a0,a1-a0,(q-a0)+(np.interp(q,w,c)-c[0]),p_))
     return O,md
 def rabota(r):
-    t0=time.time()
+    t0=time.time(); big=r['sz']>1.2e8
+    if big: SM.acquire()
     try:
         K,md=kuski(r)
         if not K: return r['im'],r['ob'],'pusto '+','.join(md)[:80],None,r['ep']
@@ -96,6 +95,8 @@ def rabota(r):
         s=[(T,)+x for T in TT for x in skan(A[T],W[T],T,3,1e-9)]
         return r['im'],r['ob'],'ok',(K[0][0],nn,{T:(A[T].astype(np.float32),W[T]) for T in TT},pk,s,round(sum(k[1] for k in K)),round(time.time()-t0,1),md),r['ep']
     except Exception as ex: return r['im'],r['ob'],repr(ex)[:160],None,r['ep']
+    finally:
+        if big: SM.release()
 def glav():
     L=pd.read_parquet(sys.argv[1]); OUT=sys.argv[2]; os.makedirs(OUT,exist_ok=True); fv=OUT+'/vol.jsonl'; got=set()
     if len(sys.argv)>4 and sys.argv[4]!='vse': L=L[L.im.isin(sys.argv[4].split('|'))]
@@ -107,7 +108,8 @@ def glav():
     L=L[~L.im.isin(got)].copy(); L['ep']=0; L['ti']=L.met
     for g,d in L.groupby('im'): t=d.ti.sort_values(); L.loc[t.index,'ep']=np.r_[0,np.cumsum(np.diff(t.values)>40*86400)]
     por=L.groupby('im').sz.sum().sort_values(); L['por']=L.im.map({k:i for i,k in enumerate(por.index)}); L=L.sort_values(['por','met']); ost=L.groupby('im').size().to_dict(); dl=[r._asdict() for r in L[['im','ob','pap','keys','sz','ra','dec','ep']].itertuples(index=False)]; vg=L.sz.sum(); szd=dict(zip(L.ob,L.sz)); print('nablyudenij',len(dl),'celej',len(ost),'GB',round(vg/1e9,1),flush=True); t0=time.time(); Z={}; nob=0; gb=0.; F=open(fv,'a')
-    with get_context('spawn').Pool(int(sys.argv[3]),initializer=nach,maxtasksperchild=40) as pool:
+    cx=get_context('spawn'); sm=cx.Semaphore(3)
+    with cx.Pool(int(sys.argv[3]),initializer=nach,initargs=(sm,),maxtasksperchild=40) as pool:
         for im,ob,st,O,ep in pool.imap_unordered(rabota,dl,chunksize=1):
             nob+=1; ost[im]-=1; gb+=szd[ob]
             if O is not None:
