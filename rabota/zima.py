@@ -31,3 +31,11 @@ def geo(q):
     def f(r,c):
         u=np.asarray(r)/N; v=np.asarray(c)/3071.; u=u[...,None]; v=v[...,None]; return (1-u)*((1-v)*UL+v*UR)+u*((1-v)*LL+v*LR)+4*u*(1-u)*d
     return f
+
+def nol(a,m):
+    """istinnyj nol' kazhdogo kanala: 8 zakrytyh stolbcov plyus temnovoj tok 0.6"""
+    n=max(1,len(a)//1024); O=np.empty(3072,np.float32)
+    for k in range(6):
+        b=m[a[:n*1024,k*524+2:k*524+10]] if len(a)>=1024 else m[a[:,k*524+2:k*524+10]]
+        q=b.reshape(n,-1).mean(1) if len(a)>=1024 else np.array([b.mean()]); q=np.sort(q); O[k*512:(k+1)*512]=np.median(q[:max(1,(len(q)+1)//2)])+.6
+    return O

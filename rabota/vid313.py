@@ -1,0 +1,14 @@
+# prosmotr kandidatov N313: vid313.py <spisok.parquet> <papka kletok> <kandidaty.json [{i,j,y,x,jn,nap,t}]> <vyhod.jpg> [polurazmer=40] [dl=12]
+import os,sys,json,numpy as np,pandas as pd,torch,cv2
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import stupen2; from set313 import *; from stupen2 import vys
+sp=pd.read_parquet(sys.argv[1]).set_index('image_name'); sp['t']=pd.to_datetime(sp.start_time,utc=True,format='ISO8601'); sp['dn']=(sp.t-pd.Timestamp('2023-01-01',tz='UTC')).dt.total_seconds()/86400; DIR=sys.argv[2]; Q=json.load(open(sys.argv[3])); H=int(sys.argv[5]) if len(sys.argv)>5 else 40; DL=float(sys.argv[6]) if len(sys.argv)>6 else 12.; NK=int(sys.argv[7]) if len(sys.argv)>7 else 5; PO=int(sys.argv[8]) if len(sys.argv)>8 else 250
+est=[x[:-3] for x in os.listdir(DIR) if x.endswith('.kl')]; R=[]
+for x in est: R+=[r for r in stupen2.zagol(os.path.join(DIR,x+'.kl'))]
+IN=pd.DataFrame(R); IN=IN[IN.md>=8].join(sp[['dn','sub_solar_longitude','sub_solar_latitude','spacecraft_altitude']],on='n'); S=[]
+for q in Q:
+    K=Kub(DIR,IN,q['i'],q['i']+1,q['j'],q['j']+1); g,I,V=K.kletka(q['i'],q['j']); r0=int(np.flatnonzero(g.n.values==q['jn'])[0]); L0=g.sub_solar_longitude.values[r0]; dl=np.abs((g.sub_solar_longitude.values-L0+180)%360-180); T0=.5*(q['da']+q['db']); do=[k for k in np.argsort(dl) if dl[k]<=DL and g.dn[k]<T0][:NK]; po=[k for k in np.argsort(dl) if dl[k]<=DL and g.dn[k]>=T0][:NK]; k=sorted(set(do+po+[r0]),key=lambda a:g.dn[a]); RR,sh,G=vys(I[k],V[k]); r=k.index(r0); n=len(k); B,Vw,z,P=sovm_par(RR[r][None].expand(n,-1,-1),RR,V[k][r][None].expand(n,-1,-1),V[k]); y,x=q['y']+96,q['x']+96; C=[]; Bs=gau(B,.6)
+    for a in range(n):
+        c=Bs[a,max(0,y-H):y+H+1,max(0,x-H):x+H+1].float().cpu().numpy(); v=Vw[a,max(0,y-H):y+H+1,max(0,x-H):x+H+1].cpu().numpy(); s=np.std(c[v]) if v.sum()>50 else 1.; m=np.median(c[v]) if v.sum()>50 else 0.; im=np.clip((c-m)/(s+1e-6)*42+128,0,255).astype(np.uint8); im[~v]=0; im=cv2.resize(im,(PO,PO),interpolation=cv2.INTER_CUBIC); im=cv2.cvtColor(im,cv2.COLOR_GRAY2BGR); t=sp.t[g.n[k[a]]]; cl=(0,255,255) if g.dn[k[a]]<T0 else (120,255,120); cv2.putText(im,f'{t:%y-%m-%d} L{g.sub_solar_longitude[k[a]]:.0f} {g.md[k[a]]:.0f}',(3,12),0,.4,cl,1,cv2.LINE_AA); cv2.putText(im,f'z{float(z[a]):.0f} {g.spacecraft_altitude[k[a]]:.0f}km',(3,PO-4),0,.38,cl,1,cv2.LINE_AA); u=PO//2; [cv2.line(im,(u+dx*14,u+dy*14),(u+dx*24,u+dy*24),(0,0,255),1) for dx,dy in ((1,0),(-1,0),(0,1),(0,-1))]; C.append(im)
+    while len(C)<2*NK+1: C.append(np.zeros((PO,PO,3),np.uint8))
+    W=np.concatenate(C[:2*NK+1],1); cv2.putText(W,f"({q['i']},{q['j']}) y{q['y']} x{q['x']} {'NOVOE' if q['nap']>0 else 'ISCHEZLO'} t{q['t']} n{q.get('n','')}",(3,30),0,.5,(80,160,255),1,cv2.LINE_AA); S+=[W,np.full((5,W.shape[1],3),70,np.uint8)]
+cv2.imwrite(sys.argv[4],np.concatenate(S),[cv2.IMWRITE_JPEG_QUALITY,72]); print('KONEC',len(Q))
