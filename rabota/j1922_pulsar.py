@@ -270,27 +270,47 @@ def refine(D, P, A, Ta, f):
     c0 = float((D.t * D.n).sum() / D.n.sum())
     X = D.t - c0
 
-    # one phase for the whole outburst: grid in spin and spin change, then least squares on the phases of the pieces
-    n1, n2 = np.arange(df - 6e-7, df + 6e-7, 1e-8), np.arange(-8e-14, 8.1e-14, 5e-15)
-    E = np.exp(-2j * np.pi * (n1[:, None, None] * X + .5 * n2[None, :, None] * X * X))
+    return dict(P=q[0], A=q[1] / 100, Ta=Ta + q[2], f=f + df, fdot=0.0, t0=c0), sc
 
-    def all_joined(q, full=False):
-        Z = 2 * np.abs(E @ D.amp(q[0], q[1] / 100, Ta + q[2], f)) ** 2 / D.n.sum()
-        i = np.unravel_index(Z.argmax(), Z.shape)
-        return (Z[i], n1[i[0]], n2[i[1]]) if full else -Z[i]
 
-    r = minimize(all_joined, q, method="Nelder-Mead", options=dict(maxfev=160, xatol=1e-7, fatol=.02,
-                 initial_simplex=[q, q + [.01, 0, 0], q + [0, .006, 0], q + [0, 0, 3.0]]))
-    q = r.x
-    Z, d0, nd = all_joined(q, True)
-    s = dict(P=q[0], A=q[1] / 100, Ta=Ta + q[2], f=f + d0, fdot=nd, t0=c0)
-    for _ in range(6):
-        b = errors(D, s)[5]
-        s.update(f=s["f"] + b[1], fdot=s["fdot"] + b[2], A=s["A"] + b[3], Ta=s["Ta"] + b[4], P=s["P"] + b[5])
-    F = D.amp(s["P"], s["A"], s["Ta"], s["f"]) * np.exp(-1j * np.pi * s["fdot"] * X * X)
-    s["Z2"] = 2 * abs(F.sum()) ** 2 / D.n.sum()
-    print(f"whole outburst joined: Z2 = {s['Z2']:.1f} (noise 2)")
-    return s, sc
+def joint(D, s, free_fdot=False, starts=60, w=None, seed=0):
+    """One phase for all pieces: maximum of Z2(fundamental) + Z2(second harmonic) over f, P, A, Tasc (and the spin change)."""
+    X = D.t - s["t0"]
+    M = design(X, s)
+    w = np.ones(len(X)) if w is None else w
+    F = [D.amp(s["P"], s["A"], s["Ta"], s["f"], h) * np.exp(-1j * np.pi * h * s["fdot"] * X * X) * w for h in (1, 2)]
+    N = (D.n * w).sum()
+    scale = np.array([2e-8, 3e-14 * free_fdot, 3e-5, 2.0, .01])           # f, fdot, A, Tasc, P
+    M = M[:, 1:6] * scale
+
+    def Z(u, each=False):
+        e = np.exp(-2j * np.pi * (M @ u))
+        z = [2 * abs((f * e ** h).sum()) ** 2 / N for f, h in zip(F, (1, 2))]
+        return z if each else -sum(z)
+
+    rng, best = np.random.default_rng(seed), None
+    for k in range(starts):
+        r = minimize(Z, rng.normal(0, 2, 5) * (k > 0), method="BFGS")
+        if best is None or r.fun < best.fun - 1e-6:
+            best = r
+    d = best.x * scale
+    o = dict(s, f=s["f"] + d[0], fdot=s["fdot"] + d[1], A=s["A"] + d[2], Ta=s["Ta"] + d[3], P=s["P"] + d[4])
+    o["Z1"], o["Z2h"] = Z(best.x, True)
+    return o
+
+
+def bootstrap(D, s, n=300):
+    """Scatter of the fit when the observing days are drawn again at random."""
+    g = groups(D.t, 30000.0)
+    rng = np.random.default_rng(5)
+    R = []
+    for i in range(n):
+        c = np.bincount(rng.integers(0, g.max() + 1, g.max() + 1), minlength=g.max() + 1).astype(float)
+        o = joint(D, s, starts=4, w=c[g], seed=i)
+        R.append([o["f"], o["P"], o["A"], o["Ta"]])
+    R = np.array(R)
+    lo, hi = np.percentile(R, [16, 84], axis=0)
+    return dict(zip(("f", "P", "A", "Ta"), (hi - lo) / 2))
 
 
 def design(X, s, ecc=False):
@@ -351,16 +371,24 @@ def nicer():
     P, A = b[1], b[3] * b[1] / 2 / np.pi / b[4]                          # K cos(w t + p) = -A w f cos(w (t - Ta))
     Ta = big.t.min() - (b[2] + np.pi) * P / 2 / np.pi
     s, sc = refine(D, P, A, Ta, b[4])
+    bright = [p for p in PP if p["mjd"] < 60425]                         # the outburst; later the star is down to a few counts/s
+    B = Data(bright)
+    s["t0"] = float((B.t * B.n).sum() / B.n.sum())
     k = round((s["t0"] - s["Ta"]) / s["P"])                              # ascending node next to the middle of the data
     s["Ta"] += k * s["P"]
-    er, cov, amp, chi2, day, _, _ = errors(D, s)
-    sf = np.sqrt(max(1.0, chi2[0] / chi2[1]))
-    er8, _, _, _, _, b8, l8 = errors(D, s, True)
+    s = joint(B, s)
+    s = joint(B, s)
+    er = bootstrap(B, s)
+    fr = joint(B, s, True)
+    _, _, amp, chi2, day, _, _ = errors(B, s)
+    _, cov8, _, _, _, b8, l8 = errors(B, s, True)
+    Zall = [2 * abs(D.amp(s["P"], s["A"], s["Ta"], s["f"], h).sum()) ** 2 / D.n.sum() for h in (1, 2)]
     f_m = 4 * np.pi ** 2 * s["A"] ** 3 / (4.925490947e-6 * s["P"] ** 2)
-    res = dict(ra=RA, dec=DEC, spin_hz=s["f"], spin_err=er[1] * sf, epoch_mjd_tdb=NICER_REF + (TREF + s["t0"]) / 86400,
-               fdot=s["fdot"], fdot_err=er[2] * sf, period_s=s["P"], period_err=er[5] * sf, asini_ls=s["A"], asini_err=er[3] * sf,
-               tasc_mjd_tdb=NICER_REF + (TREF + s["Ta"]) / 86400, tasc_err_s=er[4] * sf, mass_function=f_m, Z2=s["Z2"],
-               amplitude_percent=100 * amp, chi2=chi2, esinw=b8[6], ecosw=b8[7], e_err=er8[6] * sf, semi=sc, pieces=len(D.n), days=day)
+    res = dict(ra=RA, dec=DEC, spin_hz=s["f"], spin_err=er["f"], epoch_mjd_tdb=NICER_REF + (TREF + s["t0"]) / 86400,
+               period_s=s["P"], period_err=er["P"], asini_ls=s["A"], asini_err=er["A"],
+               tasc_mjd_tdb=NICER_REF + (TREF + s["Ta"]) / 86400, tasc_err_s=er["Ta"], mass_function=f_m, Z2=s["Z1"], Z2_second_harmonic=s["Z2h"],
+               Z2_with_faint_days=Zall, fdot_if_free=fr["fdot"], gain_if_fdot_free=fr["Z1"] + fr["Z2h"] - s["Z1"] - s["Z2h"], period_if_fdot_free=fr["P"],
+               amplitude_percent=100 * amp, chi2=chi2, esinw=b8[6], ecosw=b8[7], e_err=float(np.sqrt(cov8[6, 6])), semi=sc, pieces=len(D.n), pieces_outburst=len(B.n), days=day)
     print(json.dumps({k: v for k, v in res.items() if k not in ("days",)}, indent=1, default=float))
     par = (s["P"], s["A"], s["Ta"])
     print("sum of piece powers at f:", {h: (round(float(D.powers(*par, s["f"] * h).sum()), 1), round(logp(D.powers(*par, s["f"] * h).sum(), len(D.n)), 1)) for h in (.5, 1, 1.5, 2)}, "noise", 2 * len(D.n))
@@ -481,8 +509,10 @@ def rxte():
     print("16 other frequencies, best of", len(T[::2]), "orbital phases:", np.round(other, 1))
     tasc = RXTE_REF + (x0 + Ta) / 86400
     N = (r["tasc_mjd_tdb"] - tasc) * 86400 / P
-    print(f"ascending node MJD {tasc:.5f} TDB; orbits to 2024: {N:.3f} +- {abs(N) * r['period_err'] / P:.3f}")
-    r["rxte"] = dict(power=-m.fun, trials=int(G.size), f=f + df, tasc_mjd_tdb=tasc, orbits=N, period_linked=(r["tasc_mjd_tdb"] - tasc) * 86400 / round(N),
+    link = (r["tasc_mjd_tdb"] - tasc) * 86400 / round(N)
+    print(f"ascending node MJD {tasc:.5f} TDB (with the NICER frequency: {fx[1] - Ta:+.0f} s); orbits to 2024: {N:.3f} +- {abs(N) * r['period_err'] / P:.3f}; "
+          f"period if it is constant and the count is {round(N)}: {link:.4f} +- {abs(fx[1] - Ta) / round(N):.4f} s")
+    r["rxte"] = dict(power=-m.fun, trials=int(G.size), f=f + df, tasc_mjd_tdb=tasc, orbits=N, period_linked=link,
                      phase_scan=[T.tolist(), G.max(1).tolist()], second=pw(ev[1], Ta, f + df))
     cut = [ev[0][(ev[0] >= a) & (ev[0] < a + ev[0][-1] / 6)] for a in np.arange(6) * ev[0][-1] / 6] + [ev[1]]
     r["rxte"]["tone"] = [(float(((x.mean() - Ta) / P) % 1),) + tuple(map(float, tone([x], f))) + (1,) for x in cut]
