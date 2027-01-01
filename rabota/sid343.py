@@ -42,7 +42,7 @@ class Sid:
         iu=torch.triu_indices(K,K,device=dev); AA=(A[:,iu[0]]*A[:,iu[1]]); gr=[np.flatnonzero(sz==q).tolist() for q in range(k+1)] if dt>1 else None; s.M5=torch.zeros(5,H,W,device=dev)
         for a in range(0,H,ch):
             b=min(H,a+ch); Y,sg,ok=s.ryad(a,b); p=(b-a)*W; Y=Y.reshape(N,p); sg=sg.reshape(N,p); ok=ok.reshape(N,p); cb=s.cb[:,a:b].reshape(5,p); T=s.T[:,a:b].reshape(5,p); Tr=s.Tr[a:b].reshape(p); tm=F.max_pool2d(s.Tr[None,None,max(0,a-2):b+2],5,1,2)[0,0][(a-max(0,a-2)):(a-max(0,a-2))+(b-a)].reshape(p).clamp(min=0)
-            v=sg**2+T[s.b].clamp(min=0)*s.gk[:,None]+(.008*T[s.b])**2; w=torch.where(ok,1/v,0.); pr=1/((s.tau[:,None]*(tm*.6+.2*Tr.clamp(min=0))[None])**2+(1e-3*s.g.median())**2)   # K x p
+            v=sg**2+T[s.b].clamp(min=0)*s.gk[:,None]+(.008*T[s.b])**2; md=s.ku.med[:,a:b].reshape(5,p)[s.b]; net=(Y-md).abs()<7*torch.sqrt(v+(.25*T[s.b].clamp(min=0))**2); w=torch.where(ok&net,1/v,0.); pr=1/((s.tau[:,None]*(tm*.6+.2*Tr.clamp(min=0))[None])**2+(1e-3*s.g.median())**2)   # K x p
             def reshit(w,zhdat=None):
                 """normal'nye uravneniya po pikselyam; vozvrashchaet beta (p,5+K) i obratnuyu matricu"""
                 G=torch.zeros(p,5+K,5+K,device=dev); r=torch.zeros(p,5+K,device=dev)
@@ -58,7 +58,7 @@ class Sid:
             al=torch.arange(N,device=dev)
             for it in range(3):
                 be,Gi=reshit(w); M,q=pred(be,Gi,al); hh=(w*q).clamp(max=.98); e=(Y-M)/(1-hh); vp=torch.where(w>0,v/(1-hh),v+q); z=e/torch.sqrt(vp)
-                if it<2: w=torch.where(ok&(z.abs()<(8 if it==0 else 5)),1/v,0.)
+                if it<2: w=torch.where(ok&net&(z.abs()<(8 if it==0 else 5)),1/v,0.)
             s.M5[:,a:b]=be[:,:5].T.reshape(5,b-a,W)
             if gr is not None:
                 for J in gr:
