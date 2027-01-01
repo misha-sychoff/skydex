@@ -56,7 +56,7 @@ class Podgonka:
                 for it in range(2):
                     Nm=(D*w)@D.T; Nm+=torch.diag(torch.cat([torch.full((len(A),),1e-4*float(Nm.diagonal()[:len(A)].mean()),device=dev),torch.zeros(3,device=dev)])+1e-9*Nm.diagonal()); p=torch.linalg.solve(Nm.double(),((D*w)@yy).double()).float(); r=(yy-p@D)*torch.sqrt(w); w=w*(r.abs()<5)
                 M[ya:yb,xa:xb]=torch.einsum('k,khw->hw',p,B[:,ya:yb,xa:xb]); kk.append(p)
-        p=next((q for q in kk if q is not None),None); vM=F.conv2d(torch.nan_to_num(vT,posinf=0.)[None,None],(p[:len(A)].view(1,1,2*R+1,2*R+1)**2),padding=R)[0,0] if p is not None else vT
+        p=next((q for q in kk if q is not None),None); s.p=p; vM=F.conv2d(torch.nan_to_num(vT,posinf=0.)[None,None],(p[:len(A)].view(1,1,2*R+1,2*R+1)**2),padding=R)[0,0] if p is not None else vT
         return dict(y=y,g=g,M=M,vM=vM,ok=godn,T=T)
 def psf(fwhm,n=7,be=3.):
     """Moffat na setke 1", usrednennyj po pikselyu"""
