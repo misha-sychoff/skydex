@@ -13,7 +13,8 @@ class Kub:
     def x(s,i):
         """potok mkYan na piksel', shum, godnost'"""
         g=rast(s.E[i:i+1],s.H,s.W)[0]; y=torch.sinh(s.q[i].float()/20.)*2.*g
-        if s.dob is not None and i in s.dob: y=y+s.dob[i]
+        if s.dob is not None:
+            for a,b,p in s.dob.get(i,()): y[a:a+p.shape[0],b:b+p.shape[1]]+=p
         return y*s.c[i],g*s.c[i],~s.bad[i]
     def stopki(s,klip=True):
         s._stopki(); s.ostr=torch.zeros(s.N,dtype=torch.bool,device=dev); s.Z0=torch.zeros_like(s.S0); s.Z1=torch.zeros_like(s.S0)
