@@ -1,59 +1,74 @@
-# bystroe chtenie warps Pan-STARRS: RICE_1 i GZIP_1, srazu s gruppirovkoj pikselej i fonom (numba)
+# bystroe chtenie warps Pan-STARRS: RICE_1 i GZIP_1, srazu s gruppirovkoj pikselej, rezkost'yu i fonom (numba)
 import io,zlib,numpy as np
 from numba import njit
 from astropy.io import fits
-@njit(cache=True,nogil=True)
-def rice_stroka(b,p,L,n,o):
+LZ=np.array([8]+[7-int(np.floor(np.log2(i))) for i in range(1,256)],np.int64)
+@njit(cache=True,nogil=True,boundscheck=False)
+def rice_stroka(b,p,L,n,o,LZ):
     """odna stroka RICE_1, BYTEPIX=2, blok 32 -> int16"""
-    e=p+L; last=(np.int32(b[p])<<8)|np.int32(b[p+1]); p+=2; acc=np.uint64(0); nb=0; i=0; U=np.uint64
+    e=p+L; last=(np.int64(b[p])<<8)|np.int64(b[p+1]); p+=2; acc=np.uint64(0); nb=np.int64(0); i=0; U=np.uint64
     while i<n:
-        while nb<=48 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
-        fs=int((acc>>U(nb-4))&U(15))-1; nb-=4; k=min(32,n-i)
+        while nb<=40 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
+        fs=np.int64((acc>>U(nb-4))&U(15))-1; nb-=4; k=min(32,n-i)
         if fs<0:
-            for j in range(k): o[i+j]=np.int16(((last+32768)&65535)-32768)
+            v=np.int16(((last+32768)&65535)-32768)
+            for j in range(i,i+k): o[j]=v
         elif fs==14:
-            for j in range(k):
-                while nb<=48 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
-                d=int((acc>>U(nb-16))&U(65535)); nb-=16; d=(d>>1) if (d&1)==0 else ~(d>>1); last=(last+d)&65535; o[i+j]=np.int16(((last+32768)&65535)-32768)
+            for j in range(i,i+k):
+                while nb<=40 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
+                d=np.int64((acc>>U(nb-16))&U(65535)); nb-=16; last+=(d>>1)^(-(d&1)); o[j]=np.int16(((last+32768)&65535)-32768)
         else:
             m=U((1<<fs)-1)
-            for j in range(k):
-                z=0
-                while True:
+            for j in range(i,i+k):
+                if nb<32:
                     while nb<=48 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
-                    if (acc>>U(nb-1))&U(1): nb-=1; break
-                    nb-=1; z+=1
-                    if z>70000: return -1
-                while nb<=48 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
-                d=(z<<fs)|int((acc>>U(nb-fs))&m) if fs>0 else z
-                nb-=fs; d=(d>>1) if (d&1)==0 else ~(d>>1); last=(last+d)&65535; o[i+j]=np.int16(((last+32768)&65535)-32768)
+                z=np.int64(0)
+                while True:
+                    c=np.int64((acc>>U(nb-8))&U(255)) if nb>=8 else np.int64((acc<<U(8-nb))&U(255))
+                    if c: q=LZ[c]; z+=q; nb-=q+1; break
+                    z+=min(nb,8); nb-=min(nb,8)
+                    while nb<=48 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
+                    if nb<=0 or z>70000: return -1
+                if nb<fs:
+                    while nb<=48 and p<e: acc=(acc<<U(8))|U(b[p]); p+=1; nb+=8
+                d=(z<<fs)|np.int64((acc>>U(nb-fs))&m); nb-=fs; last+=(d>>1)^(-(d&1)); o[j]=np.int16(((last+32768)&65535)-32768)
         i+=k
     return 0
-@njit(cache=True,nogil=True)
-def sobrat(b,OF,LN,nx,ny,bz,bs,blank,M,g,plo,mya):
-    gy,gx=ny//g,nx//g; X=np.zeros((gy,gx),np.float32); N=np.zeros((gy,gx),np.int32); F=np.zeros((gy,gx),np.int32); r=np.empty(nx,np.int16); nn=g*g
+@njit(cache=True,nogil=True,boundscheck=False)
+def sobrat(b,OF,LN,nx,ny,bz,bs,blank,M,g,plo,mya,LZ):
+    """X summa, V dolya horoshih, W myagkie flagi, C dolya 'kosm. chastica' i 'nasyshchenie', R samyj yarkij piksel' gruppy"""
+    gy,gx=ny//g,nx//g; X=np.zeros((gy,gx),np.float32); N=np.zeros((gy,gx),np.int16); F=np.zeros((gy,gx),np.int16); A=np.zeros((gy,gx),np.int16); D=np.zeros((gy,gx),np.int16); R=np.full((gy,gx),-32768,np.int32); r=np.empty(nx,np.int16); nn=g*g
+    osh=0
     for y in range(gy*g):
-        if rice_stroka(b,OF[y],LN[y],nx,r)<0: return X,N.astype(np.uint8),F.astype(np.uint8),-1
+        if rice_stroka(b,OF[y],LN[y],nx,r,LZ)<0: osh=-1; break
         j=y//g; my=M[y]
-        for x in range(gx*g):
-            m=my[x]; q=r[x]
-            if q==blank or (m&plo): continue
-            i=x//g; X[j,i]+=q; N[j,i]+=1
-            if m&mya: F[j,i]+=1
-    V=np.zeros((gy,gx),np.uint8); W=np.zeros((gy,gx),np.uint8)
+        for i in range(gx):
+            s=0; n=0; f=0; x0=i*g; mx=R[j,i]
+            for x in range(x0,x0+g):
+                m=my[x]; q=r[x]
+                if m&256: A[j,i]+=1
+                if m&32: D[j,i]+=1
+                if q==blank or (m&plo): continue
+                s+=q; n+=1
+                if q>mx: mx=q
+                if m&mya: f+=1
+            X[j,i]+=s; N[j,i]+=n; F[j,i]+=f; R[j,i]=mx
+    V=np.zeros((gy,gx),np.uint8); W=np.zeros((gy,gx),np.uint8); C=np.zeros((gy,gx),np.uint8); Q=np.full((gy,gx),np.nan,np.float32)
     for j in range(gy):
         for i in range(gx):
-            n=N[j,i]; X[j,i]=(X[j,i]/n*bs+bz)*nn if 2*n>=nn else np.nan; V[j,i]=int(round(15.*n/nn)); W[j,i]=int(round(15.*F[j,i]/nn))
-    return X,V,W,0
+            n=N[j,i]; X[j,i]=(X[j,i]/n*bs+bz)*nn if 2*n>=nn else np.nan; V[j,i]=int(round(15.*n/nn)); W[j,i]=int(round(15.*F[j,i]/nn)); C[j,i]=int(round(15.*A[j,i]/nn))|(int(round(15.*D[j,i]/nn))<<4)
+            if n>0: Q[j,i]=R[j,i]*bs+bz
+    return X,V,W,C,Q,osh
 def chit_warp(ri,rm,g,plo,mya):
     h=fits.open(io.BytesIO(ri),disable_image_compression=True); H=h[1].header; o=h[1].fileinfo()['datLoc']; ny=H['NAXIS2']; w=H['NAXIS1']; b=np.frombuffer(ri,np.uint8); d=np.frombuffer(ri,'>i4',count=ny*w//4,offset=o).reshape(ny,w//4); hp=o+H.get('THEAP',w*ny)
-    hm=fits.open(io.BytesIO(rm),disable_image_compression=True); Hm=hm[1].header; om=hm[1].fileinfo()['datLoc']; wm=Hm['NAXIS1']; dm=np.frombuffer(rm,'>i4',count=ny*wm//4,offset=om).reshape(ny,wm//4); hpm=om+Hm.get('THEAP',wm*ny); nx=H['ZNAXIS1']
+    hm=fits.open(io.BytesIO(rm),disable_image_compression=True); Hm=hm[1].header; om=hm[1].fileinfo()['datLoc']; wm=Hm['NAXIS1']; dm=np.frombuffer(rm,'>i4',count=ny*wm//4,offset=om).reshape(ny,wm//4).astype(np.int64); hpm=om+Hm.get('THEAP',wm*ny); nx=H['ZNAXIS1']
     assert H['ZCMPTYPE']=='RICE_1' and H['ZTILE1']==nx and Hm['ZCMPTYPE']=='GZIP_1' and Hm['ZNAXIS1']==nx and Hm['NAXIS2']==ny, 'drugoe szhatie'
-    bzm=int(Hm.get('BZERO',0)); M=np.empty((ny,nx),np.uint16); mv=memoryview(rm)
-    for y in range(ny): L,q=int(dm[y,0]),int(dm[y,1]); M[y]=(np.frombuffer(zlib.decompress(mv[hpm+q:hpm+q+L],47),'>i2' if Hm['ZBITPIX']==16 else '>u1').astype(np.int32)+bzm).astype(np.uint16)
-    X,V,F,e=sobrat(b,(d[:,1].astype(np.int64)+hp),d[:,0].astype(np.int64),nx,ny,float(H.get('BZERO',0)),float(H.get('BSCALE',1)),int(H.get('ZBLANK',H.get('BLANK',-99999))),M,g,plo,mya)
+    bzm=int(Hm.get('BZERO',0)); dt='>u2' if Hm['ZBITPIX']==16 else '>u1'; M=np.empty((ny,nx),np.uint16); mv=memoryview(rm); un=zlib.decompress; ss=(dm[:,1]+hpm).tolist(); ll=dm[:,0].tolist(); n2=nx*2
+    for y in range(ny): M[y]=np.frombuffer(un(mv[ss[y]:ss[y]+ll[y]],47,n2),dt)
+    if bzm: M+=np.uint16(bzm)
+    X,V,F,C,Q,e=sobrat(b,(d[:,1].astype(np.int64)+hp),d[:,0].astype(np.int64),nx,ny,float(H.get('BZERO',0)),float(H.get('BSCALE',1)),int(H.get('ZBLANK',H.get('BLANK',-99999))),M,g,plo,mya,LZ)
     if e: raise ValueError('rice')
-    return X,V,F,H,(ny,nx)
+    return X,V,F,C,Q,H,(ny,nx)
 @njit(cache=True,nogil=True)
 def kletki(X,t):
     ny,nx=X.shape; ky,kx=max(1,ny//t),max(1,nx//t); m=np.full((ky,kx),np.nan,np.float32); s=m.copy(); a=np.empty((t+t)*(t+t),np.float32)
