@@ -1,7 +1,7 @@
 # N316: set', kotoraya na pare snimkov HiRISE ishchet novoe i propavshee
 import os,sys,time,json,math,glob,numpy as np,pandas as pd,torch,torch.nn.functional as F
-sys.path.insert(0,'/content/luna/s313'); from set313 import Set,sovm_par,pyatno; from stupen2 import gau,varp
-dev='cuda'; T=512
+from set313 import Set,sovm_par,pyatno; from stupen2 import gau,varp
+dev=('cuda' if torch.cuda.is_available() else 'cpu'); T=512
 def vhod(A,B):
     a,b=torch.asinh(A*4)/1.5,torch.asinh(B*4)/1.5; d=b-a; return torch.stack([a,b,d*2,gau(d,1.5)*3,gau(d,5.)*4,gau(a.abs(),8.)*2],1)
 def norm(I):
@@ -83,6 +83,6 @@ def ekzamen(net,D,idk,nb=40,seed=5):
         y=F.max_pool2d(Y[:,None],15,1,7)[:,0]; q=torch.where(y>0,torch.full_like(z,-30.),z); pk=(F.max_pool2d(q[:,None],13,1,6)[:,0]==q)&(q>-3); fa+=q[pk].cpu().tolist(); pl+=float((V*(y==0)).sum())/1e6
     return pd.DataFrame(R,columns='vid r am t'.split()),np.array(fa),pl
 if __name__=='__main__' and sys.argv[1]=='uchit':
-    sys.path.insert(0,'/content/mars'); torch.backends.cudnn.benchmark=True; D=obuch('/content/mars/pu'); N=len(D[0]); im=sorted({m[2] for m in D[3]}); rn=np.random.default_rng(1); rn.shuffle(im); ek=set(im[:len(im)//6]); idk=[i for i in range(N) if D[3][i][2] not in ek]; idt=[i for i in range(N) if D[3][i][2] in ek]; print('plitok',N,'par',len(im),'na ekzamen',len(idt),flush=True); net=uchit(D,idk,int(sys.argv[3]) if len(sys.argv)>3 else 3000,sek=float(sys.argv[4]) if len(sys.argv)>4 else 1e9); torch.save(net.state_dict(),'/content/mars/net1.pt'); net.eval(); R,fa,pl=ekzamen(net,D,idt); R.to_csv('/content/mars/ekz1.csv',index=False)
+    torch.backends.cudnn.benchmark=True; D=obuch('/content/mars/pu'); N=len(D[0]); im=sorted({m[2] for m in D[3]}); rn=np.random.default_rng(1); rn.shuffle(im); ek=set(im[:len(im)//6]); idk=[i for i in range(N) if D[3][i][2] not in ek]; idt=[i for i in range(N) if D[3][i][2] in ek]; print('plitok',N,'par',len(im),'na ekzamen',len(idt),flush=True); net=uchit(D,idk,int(sys.argv[3]) if len(sys.argv)>3 else 3000,sek=float(sys.argv[4]) if len(sys.argv)>4 else 1e9); torch.save(net.state_dict(),'/content/mars/net1.pt'); net.eval(); R,fa,pl=ekzamen(net,D,idt); R.to_csv('/content/mars/ekz1.csv',index=False)
     for t in (0.,1.,2.,3.,4.): print('porog',t,'lozhnyh na km2',round((fa>t).sum()/pl,3),{v:round(float((R[R.vid==v].t>t).mean()),2) for v in (0,1,2,3)},'predmety po razmeru',{f'{a}-{b}':round(float((R[(R.vid==0)&(R.r>=a)&(R.r<b)].t>t).mean()),2) for a,b in ((.7,1.),(1.,1.5),(1.5,2.5),(2.5,4.))},flush=True)
     print('KONEC',flush=True)

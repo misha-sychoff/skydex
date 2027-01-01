@@ -1,5 +1,5 @@
 # N316: ta zhe set', no srazu dva otveta: chto poyavilos' i chto propalo (odin prohod vmesto dvuh)
-import sys; sys.path.insert(0,'/content/mars'); import net316 as n1; from net316 import *
+import sys; import net316 as n1; from net316 import *
 class Set2(Set):
     def __init__(s,st=None):
         super().__init__(); s.o=torch.nn.Conv2d(32,2,1); torch.nn.init.zeros_(s.o.weight); torch.nn.init.constant_(s.o.bias,-5.)

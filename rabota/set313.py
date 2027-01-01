@@ -38,7 +38,7 @@ from stupen2 import varp
 
 def okno(k,KLE,j,y,x,H):
     g,R0,V0,G0=KLE[k]; a=R0[j,y:y+H,x:x+H]; v=V0[j,y:y+H,x:x+H]; G=G0[j,y//16:(y+H+15)//16,x//16:(x+H+15)//16]; return a,v,G
-def partiya(KLE,KS,PA,STR,idk,rn,n=32,H=128,dev='cuda',cisto=False,doli=.6):
+def partiya(KLE,KS,PA,STR,idk,rn,n=32,H=128,dev=('cuda' if torch.cuda.is_available() else 'cpu'),cisto=False,doli=.6):
     """-> vhod, metka, ves; chast' vtoryh kadrov s podsazhennym novym"""
     A=[];B=[];VA=[];GA=[];GB=[];Y=torch.zeros(n,H,H,device=dev); inf=[]; hv=[]
     while len(A)<n:
@@ -74,7 +74,7 @@ def partiya(KLE,KS,PA,STR,idk,rn,n=32,H=128,dev='cuda',cisto=False,doli=.6):
     A=(A+0)*V; B=(B+shB*0)*V; k=int(rn.integers(4)); f=rn.random()<.5; T=lambda z:(torch.flip(torch.rot90(z,k,(1,2)),(2,)) if f else torch.rot90(z,k,(1,2)))
     if not cisto: A,B,V,Y,shA,shB=[T(z) for z in (A,B,V,Y,shA,shB)]
     return vhod(A,B,shA,shB),Y*V,V,inf,hv
-def uchit(KLE,KS,PA,STR,idk,shag=3000,n=32,H=128,lr=2e-3,dev='cuda',net=None,log=None,sek=1e9,seed=0,vid_=200):
+def uchit(KLE,KS,PA,STR,idk,shag=3000,n=32,H=128,lr=2e-3,dev=('cuda' if torch.cuda.is_available() else 'cpu'),net=None,log=None,sek=1e9,seed=0,vid_=200):
     rn=np.random.default_rng(seed); net=net or Set().to(dev); o=torch.optim.AdamW(net.parameters(),lr=lr,weight_decay=1e-4); t0=time.time(); L=0.
     for s in range(shag):
         lr_=lr*min(1,(s+1)/200)*(.5+.5*math.cos(math.pi*s/shag))+1e-5
@@ -86,7 +86,7 @@ def uchit(KLE,KS,PA,STR,idk,shag=3000,n=32,H=128,lr=2e-3,dev='cuda',net=None,log
         if time.time()-t0>sek: break
     return net
 
-def karty(net,R0,V0,G0,P,H=512,dev='cuda',pak=6):
+def karty(net,R0,V0,G0,P,H=512,dev=('cuda' if torch.cuda.is_available() else 'cpu'),pak=6):
     """P spisok (j,k); -> logity novogo na k po sravneniyu s j, (n,512,512) (nan gde net dannyh)"""
     O=[]
     for a in range(0,len(P),pak):
@@ -152,7 +152,7 @@ def ubrat_povtory(O,r=10):
 
 class Kub:
     """raskodirovannye kletki kuska mestnosti: sobiraet kletku s polyami"""
-    def __init__(s,DIR,IN,i0,i1,j0,j1,imena=None,dev='cuda'):
+    def __init__(s,DIR,IN,i0,i1,j0,j1,imena=None,dev=('cuda' if torch.cuda.is_available() else 'cpu')):
         import zstandard; s.dev=dev; q=IN[IN.i.between(i0-1,i1)&IN.j.between(j0-1,j1)]; 
         if imena is not None: q=q[q.n.isin(imena)]
         s.q=q; s.k={}; z=zstandard.ZstdDecompressor()
