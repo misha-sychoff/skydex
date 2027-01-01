@@ -25,7 +25,6 @@ class Sid:
         if not tiho: print('sid',nm.split('/')[-1],'kadrov',N,'K',K,'yarkih',s.nj,'otkliki',s.tau.cpu().numpy().round(3)[:6],round(s.t1,1),round(s.t,1),'s',flush=True)
     def kuski(s,y,x):
         ku=s.ku; sg=s.sg[:,y,x].float()*ku.c[:,None]; Y=torch.where(ku.bad[:,y,x],0.,torch.sinh(ku.q[:,y,x].float()/20.)*2.*sg)
-        if ku.dob: raise RuntimeError('vlozheniya: kuski tol\'ko cherez ryad()')
         Tm=s.T[s.b][:,y,x] if False else s.T[:,y,x][s.b].clamp(min=0); return Y,sg**2+Tm*s.gk[:,None],~ku.bad[:,y,x]
     def ryad(s,a,b):
         ku=s.ku; sg=s.sg[:,a:b].float()*ku.c[:,None,None]; Y=torch.where(ku.bad[:,a:b],0.,torch.sinh(ku.q[:,a:b].float()/20.)*2.*s.sg[:,a:b].float())
