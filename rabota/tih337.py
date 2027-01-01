@@ -70,7 +70,7 @@ class Poisk:
         cp=s.cp; n=cp.asarray(cnt).astype(cp.float32); e=cp.asarray(ex).astype(cp.float32); m=(e>.15).astype(cp.float32); m0=m[:,None]; n=n*m0
         def sr(a,W):
             c=cp.cumsum(a.astype(cp.float64),axis=-1); c=cp.concatenate([cp.zeros(c.shape[:-1]+(1,)),c],-1); i=cp.arange(NT); lo=cp.maximum(i-W//2,0); hi=cp.minimum(i+W//2+1,NT); return (c[...,hi]-c[...,lo]).astype(cp.float32)
-        m4=sr(m,401)[:,None]+1e-3; b=sr(n,401)/m4; k=cp.minimum(n,b+4*cp.sqrt(b)+2)*m0; m7=sr(m,391)[:,None]; m15=sr(m,783)[:,None]; b7=sr(k,391)/(m7+1e-3); b15=sr(k,783)/(m15+1e-3); good=(m7>380)&(m15>760); b=cp.where(good,(4*b7-b15)/3,b7); good&=(b>.5); b=cp.maximum(b,.5); z=cp.clip((n-b)/cp.sqrt(b),-5,9)*m0*good; return z
+        m4=sr(m,401)[:,None]+1e-3; b=sr(n,401)/m4; k=cp.minimum(n,b+4*cp.sqrt(b)+2)*m0; m7=sr(m,391)[:,None]; m15=sr(m,783)[:,None]; b7=sr(k,391)/(m7+1e-3); b15=sr(k,783)/(m15+1e-3); good=(m7>380)&(m15>760); b=cp.where(good,(4*b7-b15)/3,b7); good=good&(b>.5); b=cp.maximum(b,.5); z=cp.clip((n-b)/cp.sqrt(b),-5,9)*m0*good; return z
     def vesa(s,Q,X,dt):
         cp=s.cp; M=osi(Q); nd=cp.asarray(np.einsum('nij,dj->ndi',M,ND).astype(np.float32)); U=cp.asarray(s.U.astype(np.float32)); c=cp.einsum('ndi,ki->nkd',nd,U); a=cp.where(c>.1,cp.maximum(c,.1)**.85,0.); nad=cp.asarray((-X/np.maximum(np.linalg.norm(X,axis=1,keepdims=True),1)).astype(np.float32)); oc=(nad@U.T)>float(np.cos(np.radians(68.))); a=a*(~oc)[:,:,None]; a[cp.asarray(dt>30)]=0; nr=cp.sqrt((a**2).sum(2,keepdims=True)); return cp.where(nr>0,a/cp.maximum(nr,1e-9),0).astype(cp.float32),oc
     def den(s,d,par=192):
