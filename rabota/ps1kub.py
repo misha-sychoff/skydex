@@ -4,6 +4,7 @@ import os; os.environ.setdefault('NUMBA_NUM_THREADS','1'); os.environ.setdefault
 import sys,re,io,json,time,warnings,numpy as np,requests; warnings.filterwarnings('ignore')
 from numba import njit
 from astropy.io import fits
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import rice as RI
 B='https://stpubdata.s3.us-east-1.amazonaws.com/'; PR='panstarrs/ps1/public/rings.v3.skycell/'
 PLOHO=1|2|4|8|16|32|64|256|8192      # detektor, flat, dark, pusto, CTE, nasyshchenie, nizkoe, kosm. chastica, plohaya svertka
 MYAGKO=128|512|1024|2048|16384       # burntool, luchi, prizrak, sled sputnika, srednyaya svertka
@@ -55,14 +56,12 @@ def kadr(a):
             time.sleep(1+2*k)
     t1=time.time()
     try:
-        h=fits.open(io.BytesIO(r.content)); I=h[1].data.astype(np.float32); H=h[1].header; M=fits.open(io.BytesIO(m.content))[1].data.astype(np.uint16)
-        if M.shape!=I.shape: return u,None,'razmer maski'
-        X,V,F=gruppa(I,M,g,PLOHO,MYAGKO); ok=np.isfinite(X).mean()
+        X,V,F,H,sh0=RI.chit_warp(r.content,m.content,g,PLOHO,MYAGKO); ok=np.isfinite(X).mean()
         if ok<.03: return u,None,'pusto'
-        mm,ss=fon(X)
+        mm,ss=RI.fon(X)
         if mm is None: return u,None,'net fona'
         k=10**(-.4*(H['HIERARCH FPA.ZP']-23.9))/H['EXPTIME']; X-=mm     # mikroyanskie na krupnyj piksel'
-        met=dict(f=re.search(r'\.wrp\.([grizy])\.',u).group(1),mjd=float(H['MJD-OBS']),exp=float(H['EXPTIME']),zp=float(H['HIERARCH FPA.ZP']),see=float(H['HIERARCH CHIP.SEEING'])*.25,k=float(k),gain=float(H['HIERARCH CELL.GAIN']),ok=float(ok),fon=float(np.median(mm)),sh=float(np.median(ss)*k),crval=(H['CRVAL1'],H['CRVAL2']),crpix=(H['CRPIX1'],H['CRPIX2']),n=I.shape,reg=str(H.get('HIERARCH FPA.COMMENT',''))[:40],t=(round(t1-t0,2),round(time.time()-t1,2)),mb=(len(r.content)+len(m.content))/1e6)
+        met=dict(f=re.search(r'\.wrp\.([grizy])\.',u).group(1),mjd=float(H['MJD-OBS']),exp=float(H['EXPTIME']),zp=float(H['HIERARCH FPA.ZP']),see=float(H['HIERARCH CHIP.SEEING'])*.25,k=float(k),gain=float(H['HIERARCH CELL.GAIN']),ok=float(ok),fon=float(np.median(mm)),sh=float(np.median(ss)*k),crval=(H['CRVAL1'],H['CRVAL2']),crpix=(H['CRPIX1'],H['CRPIX2']),n=sh0,reg=str(H.get('HIERARCH FPA.COMMENT',''))[:40],t=(round(t1-t0,2),round(time.time()-t1,2)),mb=(len(r.content)+len(m.content))/1e6)
         return u,(np.clip(X/ss,-3e4,3e4).astype(np.float16) if False else X*k,(ss*k).astype(np.float32),V,F),met
     except Exception as e: return u,None,repr(e)[:90]
 # hranenie: znachenie/shum v shkale asinh s shagom ~0,1 shuma, int16; potom szhatie blosc
