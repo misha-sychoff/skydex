@@ -44,11 +44,11 @@ def sutki(dd):
         r=S().get(B,params={'list-type':'2','prefix':pr+'glg_','max-keys':'1000'},timeout=60).text; K=sorted(re.findall(r'<Key>([^<]+)</Key>',r)); F=[[k for k in K if f'glg_ctime_n{c}_' in k] for c in '0123456789ab']; H=[k for k in K if 'glg_poshist_all' in k]
         if not H or sum(len(f)>0 for f in F)<8: return dd,None,'net fajlov'
         tp=ThreadPool(7); R=tp.map(lambda k:vz(k) if k else None,[f[-1] if f else None for f in F]+[H[-1]]); tp.close(); by=sum(len(x) for x in R if x)
-        a,_=tablica(R[12],'GLAST POS HIST'); tq=a['SCLK_UTC'].astype('f8'); T=[tablica(x,'SPECTRUM') if x else (None,None) for x in R[:12]]; tz=lambda h:float([h.get(f'TZERO{x}',0) or 0 for x in range(1,int(h['TFIELDS'])+1) if h[f'TTYPE{x}']=='TIME'][0]); t0=min(float(q[0]['TIME'][0])+tz(q[1]) for q in T if q[0] is not None); t0=np.floor(t0/BIN)*BIN-BIN; cnt=np.zeros((12,3,NT),np.uint16); ex=np.zeros((12,NT),np.float16)
+        a,_=tablica(R[12],'GLAST POS HIST'); tq=a['SCLK_UTC'].astype('f8'); T=[tablica(x,'SPECTRUM') if x else (None,None) for x in R[:12]]; tz=lambda h:float([h.get(f'TZERO{x}',0) or 0 for x in range(1,int(h['TFIELDS'])+1) if h[f'TTYPE{x}']=='TIME'][0]); t0=min(float(q[0]['TIME'][0])+tz(q[1]) for q in T if q[0] is not None); t0=np.floor(t0/BIN)*BIN-BIN; cnt=np.zeros((12,5,NT),np.uint16); ex=np.zeros((12,NT),np.float16)
         for i,(s,h) in enumerate(T):
             if s is None: continue
             j=((s['TIME'].astype('f8')+tz(h)+1e-4-t0)/BIN).astype(np.int64); ok=(j>=0)&(j<NT)&(s['EXPOSURE']>0); j=j[ok]; k=[x for x in range(1,int(h['TFIELDS'])+1) if h[f'TTYPE{x}']=='COUNTS'][0]; o=float(h.get(f'TZERO{k}',0) or 0); c=s['COUNTS'][ok]
-            for q in range(3): cnt[i,q]=np.minimum(np.bincount(j,c[:,2+q].astype('f8')+o,minlength=NT),65535).astype(np.uint16)
+            for q in range(5): cnt[i,q]=np.minimum(np.bincount(j,c[:,1+q].astype('f8')+o,minlength=NT),65535).astype(np.uint16)
             ex[i]=np.bincount(j,s['EXPOSURE'][ok].astype('f8'),minlength=NT)
         tu=t0+(np.arange(NU)+.5)*UZ*BIN; i=np.clip(np.searchsorted(tq,tu),0,len(tq)-1); Q=np.stack([a[f'QSJ_{k}'][i].astype('f8') for k in range(1,5)],1); X=np.stack([a[f'POS_{k}'][i].astype('f8') for k in 'XYZ'],1); dt=np.abs(tq[i]-tu); f=f'{SHM}{dd}.npz'; np.savez(f,cnt=cnt,ex=ex,Q=Q,X=X,dt=dt,t0=t0); return dd,f,by
     except Exception as e: return dd,None,repr(e)[:200]
@@ -59,7 +59,7 @@ NF=345600
 class Poisk:
     def __init__(s,fk,snmin=25,gb=None):
         import cupy as cp; s.cp=cp; z=np.load(io.BytesIO(lzma.decompress(open(fk,'rb').read()))); L=z['L']; a=np.r_[0,np.cumsum(L)]; s.f=z['f']; s.n=len(L); s.z={k:z[k] for k in ('gb','tr','t0','ra','de','er','Q','pk','sn')}; U=np.radians(np.c_[s.z['ra'],s.z['de']]); s.U=np.stack([np.cos(U[:,1])*np.cos(U[:,0]),np.cos(U[:,1])*np.sin(U[:,0]),np.sin(U[:,1])],1); s.U[~np.isfinite(s.U).all(1)]=0
-        w=(np.arange(NF//2+1))/NF; D=lambda W:np.sinc(W*w)/np.sinc(w); H=1-(4*D(781)-D(1563))/3; s.FT=cp.empty((s.n,NF//2+1),cp.complex64); s.wc=np.zeros((s.n,3),np.float32); s.c0=np.zeros(s.n,int); s.L=L
+        w=(np.arange(NF//2+1))/NF; D=lambda W:np.sinc(W*w)/np.sinc(w); H=1-(4*D(391)-D(783))/3; s.FT=cp.empty((s.n,NF//2+1),cp.complex64); s.wc=np.zeros((s.n,3),np.float32); s.c0=np.zeros(s.n,int); s.L=L
         for i0 in range(0,s.n,128):
             X=np.zeros((min(128,s.n-i0),NF),np.float32)
             for j in range(len(X)):
@@ -70,12 +70,12 @@ class Poisk:
         cp=s.cp; n=cp.asarray(cnt).astype(cp.float32); e=cp.asarray(ex).astype(cp.float32); m=(e>.15).astype(cp.float32); m0=m[:,None]; n=n*m0
         def sr(a,W):
             c=cp.cumsum(a.astype(cp.float64),axis=-1); c=cp.concatenate([cp.zeros(c.shape[:-1]+(1,)),c],-1); i=cp.arange(NT); lo=cp.maximum(i-W//2,0); hi=cp.minimum(i+W//2+1,NT); return (c[...,hi]-c[...,lo]).astype(cp.float32)
-        m4=sr(m,401)[:,None]+1e-3; b=sr(n,401)/m4; k=cp.minimum(n,b+4*cp.sqrt(b)+2)*m0; m7=sr(m,781)[:,None]; m15=sr(m,1563)[:,None]; b7=sr(k,781)/(m7+1e-3); b15=sr(k,1563)/(m15+1e-3); b=cp.where((m7>760)&(m15>1500),(4*b7-b15)/3,b7); good=(m7>760)&(m15>1500)&(b>.5); b=cp.maximum(b,.5); z=cp.clip((n-b)/cp.sqrt(b),-5,9)*m0*good; return z
+        m4=sr(m,401)[:,None]+1e-3; b=sr(n,401)/m4; k=cp.minimum(n,b+4*cp.sqrt(b)+2)*m0; m7=sr(m,391)[:,None]; m15=sr(m,783)[:,None]; b7=sr(k,391)/(m7+1e-3); b15=sr(k,783)/(m15+1e-3); good=(m7>380)&(m15>760); b=cp.where(good,(4*b7-b15)/3,b7); good&=(b>.5); b=cp.maximum(b,.5); z=cp.clip((n-b)/cp.sqrt(b),-5,9)*m0*good; return z
     def vesa(s,Q,X,dt):
         cp=s.cp; M=osi(Q); nd=cp.asarray(np.einsum('nij,dj->ndi',M,ND).astype(np.float32)); U=cp.asarray(s.U.astype(np.float32)); c=cp.einsum('ndi,ki->nkd',nd,U); a=cp.where(c>.1,cp.maximum(c,.1)**.85,0.); nad=cp.asarray((-X/np.maximum(np.linalg.norm(X,axis=1,keepdims=True),1)).astype(np.float32)); oc=(nad@U.T)>float(np.cos(np.radians(68.))); a=a*(~oc)[:,:,None]; a[cp.asarray(dt>30)]=0; nr=cp.sqrt((a**2).sum(2,keepdims=True)); return cp.where(nr>0,a/cp.maximum(nr,1e-9),0).astype(cp.float32),oc
     def den(s,d,par=192):
         """-> blok-maksimumy [n,nb] (float16), po 8 binov; vremya = centr klyucha"""
-        cp=s.cp; z=s.fon(d['cnt'],d['ex']); A,oc=s.vesa(d['Q'],d['X'],d['dt']); zz=z.reshape(36,NU,UZ).transpose(1,0,2); wc=cp.asarray(s.wc); M=cp.zeros((s.n,s.nb),cp.float16)
+        cp=s.cp; z=s.fon(d['cnt'][:,1:4],d['ex']); A,oc=s.vesa(d['Q'],d['X'],d['dt']); zz=z.reshape(36,NU,UZ).transpose(1,0,2); wc=cp.asarray(s.wc); M=cp.zeros((s.n,s.nb),cp.float16)
         for i0 in range(0,s.n,par):
             i1=min(s.n,i0+par); W=(A[:,i0:i1,:,None]*wc[i0:i1][None,:,None,:]).reshape(NU,i1-i0,36); y=cp.matmul(W,zz).transpose(1,0,2).reshape(i1-i0,NT); F=cp.fft.rfft(y,n=NF,axis=1); del y,W; F*=cp.conj(s.FT[i0:i1]); S_=cp.fft.irfft(F,n=NF,axis=1)[:,:s.nb*s.BL]; del F
             q=cp.abs(S_); ok=(q>1e-3).sum(1); f=((q<.6745)&(q>1e-3)).sum(1)/cp.maximum(ok,1); del q; sg=.6745/(np.sqrt(2)*s.ei(cp.clip(f,.02,.98))); S_/=cp.maximum(sg,1.).astype(cp.float32)[:,None]; M[i0:i1]=S_.reshape(i1-i0,s.nb,s.BL).max(2).astype(cp.float16); del S_
@@ -83,12 +83,21 @@ class Poisk:
 def sobytiya(cp,M,por=7.5,okno=8,raz=16):
     """obshchie sobytiya sutok: maksimum po vsem klyucham > por; dlya kazhdogo vektor luchshih sil vseh klyuchej v +-okno blokov"""
     e=cp.asnumpy(M.max(0).astype(cp.float32)); u=[]; y=e.copy()
-    while len(u)<400:
+    while len(u)<200:
         j=int(y.argmax())
         if y[j]<por: break
         u.append(j); y[max(0,j-raz):j+raz+1]=0
     V=[cp.asnumpy(M[:,max(0,j-okno):j+okno+1].max(1)) for j in u]
     return np.array(u,int),e[u] if len(u) else np.zeros(0),np.array(V,np.float16) if V else np.zeros((0,M.shape[0]),np.float16)
+def portret(d,u):
+    """dlya kazhdogo sobytiya: chistye otschety i fon po 12 detektoram i 5 kanalam v oknah +-4 s i +-16 s, kvaternion, mesto apparata"""
+    R=np.zeros((len(u),2,2,5,12),np.float32); A=np.zeros((len(u),7),np.float64); c=d['cnt']; ex=d['ex'].astype(np.float32)
+    for k,j in enumerate(u):
+        b=int(j)*8+4; i0,i1=max(0,b-400),min(NT,b+401); q=np.arange(i0,i1); m=(np.abs(q-b)>100); f=c[:,:,i0:i1].astype(np.float32); e=ex[:,i0:i1]; 
+        rt=f[:,:,m].sum(2)/np.maximum(e[:,m].sum(1),1.)[:,None]
+        for w,h in enumerate((16,63)): g=np.abs(q-b)<=h; bg=rt*e[:,g].sum(1)[:,None]; R[k,w,0]=(f[:,:,g].sum(2)-bg).T; R[k,w,1]=bg.T
+        n=min(NU-1,b//UZ); A[k,:4]=d['Q'][n]; A[k,4:]=d['X'][n]
+    return R,A
 if __name__=='__main__':
     os.makedirs(O,exist_ok=True); os.makedirs(SHM,exist_ok=True); import cupy as cp; cp.fft.config.get_plan_cache().set_size(8); d0=DT.date.fromisoformat(sys.argv[1]); d1=DT.date.fromisoformat(sys.argv[2]); sh,of,NP=int(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]); D=[(d0+DT.timedelta(i)).isoformat() for i in range(of,(d1-d0).days+1,sh)]; D=[x for x in D if not os.path.exists(f'{O}den/{x}.npz')]; np.random.default_rng(1).shuffle(D); os.makedirs(O+'den',exist_ok=True); P=Poisk(O+'klyuchi337.npz.xz'); print('klyuchej',P.n,'sutok',len(D),flush=True); t0=time.time(); by=0; n=0; ne=0
     with get_context('spawn').Pool(NP) as p:
@@ -105,6 +114,6 @@ if __name__=='__main__':
             if x: oc.append(p.apply_async(sutki,(x,)))
             n+=1
             if f is None: open(O+'osh.log','a').write(f'{dd} {inf}\n'); continue
-            d=np.load(f); d={k:d[k] for k in d.files}; os.remove(f); by+=inf; t1=time.time(); M,ocu=P.den(d); u,e,V=sobytiya(cp,M); hh=cp.asnumpy(cp.histogram(M[:,::3].astype(cp.float32),bins=cp.asarray([-99.,5,6,6.5,7,7.5,8,9,10,12,15,20,1e6]))[0]); np.savez_compressed(f'{O}den/{dd}.npz',u=u,e=e,V=V,t0=d['t0'],hh=hh,vid=cp.asnumpy((~ocu).mean(0)).astype(np.float16)); ne+=len(u); del M; tk=time.time()-t1
+            d=np.load(f); d={k:d[k] for k in d.files}; os.remove(f); by+=inf; t1=time.time(); M,ocu=P.den(d); u,e,V=sobytiya(cp,M); PR,AT=portret(d,u); hh=cp.asnumpy(cp.histogram(M[:,::3].astype(cp.float32),bins=cp.asarray([-99.,5,6,6.5,7,7.5,8,9,10,12,15,20,1e6]))[0]); np.savez_compressed(f'{O}den/{dd}.npz',u=u,e=e,V=V,PR=PR,AT=AT,t0=d['t0'],hh=hh,vid=cp.asnumpy((~ocu).mean(0)).astype(np.float16)); ne+=len(u); del M; tk=time.time()-t1
             if n%25==0 or n<4: print(time.strftime('%H:%M:%S',time.gmtime()),n,len(D),dd,'sobytij',len(u),'vsego',ne,round(by/1e9,1),'GB',round(time.time()-t0),'s; karta',round(tk,2),'s; ost min',round((time.time()-t0)/n*(len(D)-n)/60),flush=True)
     print('KONEC',n,ne,round(time.time()-t0),flush=True)
