@@ -89,8 +89,9 @@ def seans(z):
     except Exception as e: return z['id'],None,repr(e)[:150]
 if __name__=='__main__':
     L=json.load(open(sys.argv[1])); vy=sys.argv[2]; os.makedirs(vy,exist_ok=True); L=[z for z in L if not os.path.exists(f"{vy}/{z['id']}.npz")]; t0=time.time(); ne=0; print('seansov',len(L),flush=True)
-    with ThreadPoolExecutor(int(sys.argv[3])) as ex:
-        for k,(i,r,e) in enumerate(ex.map(seans,L)):
+    from multiprocessing import get_context
+    with get_context("spawn").Pool(int(sys.argv[3]),maxtasksperchild=30) as ex:
+        for k,(i,r,e) in enumerate(ex.imap_unordered(seans,L)):
             if r is None: ne+=1; print('OSH',i,e,flush=True)
             else: np.savez(f'{vy}/{i}.npz',**r)
             if k%20==0: print(time.strftime('%H:%M:%S'),k+1,len(L),'oshibok',ne,'ost min',round((time.time()-t0)/60/(k+1)*(len(L)-k-1)),flush=True)

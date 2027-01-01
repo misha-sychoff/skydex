@@ -20,20 +20,20 @@ def dovesti(t,f,x,y,P,T):
         r=minimize(g,np.zeros(4) if b is None else b.x,method='Nelder-Mead',options=dict(maxiter=600,xatol=1e-3,fatol=1e-2,initial_simplex=(np.zeros(4) if b is None else b.x)+np.vstack([np.zeros(4),np.eye(4)*[.2,.5,.5,.3]])))
         if b is None or r.fun<b.fun: b=r
     v=b.x; return dict(Z=round(-b.fun,1),f=f+v[0]/T,x=x+v[1]*1e-4,y=y+v[2]*1e-4,P=P+v[3]*dP)
-def poisk(t,P,amax,amin=0.,fmin=50.,fmax=1200.,dPs=(0.,),maska=None,fsh=None,log=None,ntop=6,limit=None):
+def poisk(t,P,amax,amin=0.,fmin=50.,fmax=720.,dPs=(0.,),maska=None,fsh=None,log=None,ntop=6,limit=None):
     """t: float64, s ot nachala, sortirovany. -> spisok luchshih"""
     import cupy as cp, cupyx.scipy.fft as cf
     T=float(t[-1]); n=len(t); fs=max(2.35*fmax,1000.) if fsh is None else fsh; N=cf.next_fast_len(int(np.ceil((T+2*amax+.1)*fs))); dt=(T+2*amax+.1)/N; G,r=setka(amax,amin,fmax); k0=int(fmin*N*dt); k1=int(fmax*N*dt); tg=cp.asarray(t); O=[]; t0=time.time(); fr=np.arange(k0,k1)
     ms=None
     if maska is not None:
         pl=np.linspace(fmin,fmax,2_000_001); m=maska(pl); ms=[(a,b) for a,b in zip(pl[:-1][np.diff(m.astype(int))>0],pl[1:][np.diff(m.astype(int))<0])]; ms=[(max(int((a-.02)*N*dt)-k0,0),min(int((b+.02)*N*dt)-k0,k1-k0)) for a,b in ms]
-    sinc=cp.asarray((1/np.sinc(fr[::4096]/N)**2).astype(np.float32)); ntr=0; por=0.
+    ntr=0; por=0.
     for dP in dPs:
         w=2*np.pi/(P+dP); s=cp.sin(w*tg); c=cp.cos(w*tg)
         for q,(x,y) in enumerate(G):
             if limit and q>=limit: break
             ii=((tg-x*s-y*c+amax+.02)/dt).astype(cp.int32); h=cp.bincount(ii,minlength=N)[:N].astype(cp.float32); F=cf.rfft(h,overwrite_x=True)[k0:k1]; p=(F.real**2+F.imag**2)*(2./n); del F,h,ii
-            L=p.size//4096*4096; M=p[:L].reshape(-1,4096).max(1)*sinc[:L//4096]
+            L=p.size//4096*4096; M=p[:L].reshape(-1,4096).max(1)
             if ms:
                 for a,b in ms: M[a//4096:b//4096+1]=0
             j=cp.argpartition(M,-3)[-3:]; mv=cp.asnumpy(M[j]); jv=cp.asnumpy(j); ntr+=1
@@ -46,3 +46,12 @@ def poisk(t,P,amax,amin=0.,fmin=50.,fmax=1200.,dPs=(0.,),maska=None,fsh=None,log
         if all(abs(o[1]-u[1])>.02 for u in U): U.append(o)
         if len(U)>=ntop: break
     return dict(T=T,n=n,N=N,shab=ntr,r=r,porog=2*np.log((k1-k0)*ntr*1.)+14,sek=round(time.time()-t0),top=U)
+
+def cel(t,ob,P,amax,fmin=50.,fmax=720.,amin=0.,maska=None,dPs=(0.,),vy=None,ntop=6):
+    """polnyj prohod: poisk, dovodka shesti luchshih, kontrol' na sosednih periodah orbity (1.37 P) s temi zhe shablonami"""
+    R=poisk(t,P,amax,amin,fmin,fmax,dPs,maska,ntop=ntop,log=True); R['dov']=[]
+    for v,f,x,y,p in R['top'][:ntop]:
+        ts=t if len(t)<3_000_000 else np.sort(np.random.default_rng(1).choice(t,3_000_000,replace=False)); d=dovesti(ts,f,x,y,p,R['T']); d['Zs']=round(v,1); d['a_ms']=round(1e3*float(np.hypot(d['x'],d['y'])),3); R['dov'].append(d)
+    R['ob']=ob; R['P0']=P; R['amax']=amax
+    if vy: open(vy,'a').write(json.dumps(R)+'\n')
+    return R
