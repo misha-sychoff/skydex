@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """176.87 Hz pulsations and a 35.8 minute orbit in the neutron-star X-ray binary AX J1754.2-2754.
 
-Reads one public file, XMM-Newton observation 0651450101 (17 March 2011, EPIC-pn in Timing mode),
-from the HEASARC copy on AWS. No SAS or HEASoft needed.
+Reads the photon list of XMM-Newton observation 0651450101 (17 March 2011, EPIC-pn in Timing mode) and
+the source list of its MOS images from the HEASARC copy on AWS. No SAS or HEASoft needed.
 
     python ax_j1754_pulsar.py            everything (about 10 minutes on 8 cores)
     python ax_j1754_pulsar.py quick      without the control frequencies and the bootstrap
@@ -18,7 +18,9 @@ from numba import njit, prange
 from scipy.interpolate import CubicSpline
 from scipy.optimize import minimize, brentq
 
-URL = "https://nasa-heasarc.s3.amazonaws.com/xmm/data/rev0/0651450101/PPS/P0651450101PNS003TIEVLI0000.FTZ"
+DATA = "https://nasa-heasarc.s3.amazonaws.com/xmm/data/rev0/0651450101/PPS/P0651450101"
+URL = DATA + "PNS003TIEVLI0000.FTZ"
+SOURCES = DATA + "EPX000OBSMLI0000.FTZ"       # sources in the images of the MOS cameras, same observation
 HEAD = {"User-Agent": "python-requests (citizen astronomy research)"}
 RA, DEC = 268.560292, -27.909817       # XRBcats (Avakyan et al. 2023), 0.3 arcsec
 C = 299792.458                         # km/s
@@ -95,14 +97,29 @@ def read():
         keep |= (t >= a) & (t <= b)
     keep &= e["PATTERN"] <= 4
     o = np.argsort(t[keep], kind="stable")
-    t, pi, col = [x[keep][o] for x in (t, e["PI"].astype(int), e["RAWX"].astype(int))]
+    t, pi, col, single = [x[keep][o] for x in (t, e["PI"].astype(int), e["RAWX"].astype(int), e["PATTERN"] == 0)]
     tt, xyz = telescope()
     n = np.array([np.cos(np.radians(DEC)) * np.cos(np.radians(RA)), np.cos(np.radians(DEC)) * np.sin(np.radians(RA)), np.sin(np.radians(DEC))])
     roemer = CubicSpline(tt, xyz @ n / C)
     tb = t + tdb_minus_tt(REF + t / 86400)
     tb = tb + roemer(tb)
     print("XMM-Newton %s, %s, %s mode, %s; %d good events" % (h["OBS_ID"], h["DATE-OBS"], h["SUBMODE"], h["OBJECT"], len(t)))
-    return tb, pi, col
+    return tb, pi, col, single
+
+
+def neighbours():
+    """strongest other source in the field, as a share of the star's count rate (MOS images)"""
+    f = os.path.join(HERE, "sources.fits.gz")
+    if not os.path.exists(f):
+        open(f, "wb").write(requests.get(SOURCES, headers=HEAD, timeout=300).content)
+    s = [x[2] for x in tables(gzip.decompress(open(f, "rb").read())) if x[0] == "SRCLIST"][0]
+    d = np.hypot((s["RA"] - RA) * np.cos(np.radians(DEC)), s["DEC"] - DEC) * 3600
+    out = []
+    for cam in ("M1_TOT", "M2_TOT"):
+        r = np.nan_to_num(s[cam].astype(float))
+        k = np.where(d > 30, r, 0).argmax()
+        out.append((r[k] / r[d.argmin()], d[k]))
+    return out
 
 
 # ---------------------------------------------------------------- powers
@@ -140,6 +157,16 @@ def raw_scan(t, T=512, rate=4096, lo=60, hi=1200):
             m = (a + b) / 2
             out.append((z, a, b, "instrument" if near(m, 167.644) or 1134 < m < 1143 else ""))
     return out[:12], M
+
+
+def one_transform(t, rate=4096, lo=60, hi=1200):
+    """highest peaks of a single Fourier transform of the whole observation, no orbit"""
+    from scipy.fft import rfft, next_fast_len
+    N = next_fast_len(int(np.ceil(t[-1] * rate)) + 1, real=True)
+    A = rfft(np.bincount((t * rate).astype(np.int64), minlength=N).astype(np.float32), workers=-1)
+    a, b = int(lo * N / rate), int(hi * N / rate)
+    p = 2 * np.abs(A[a:b]) ** 2 / len(t)
+    return [((i + a) * rate / N, float(p[i])) for i in np.argsort(-p)[:6]], b - a
 
 
 def orbit_search(t, f1, f2, T=512, Kmax=.006, dK=.0006, Pmin=900., Pmax=90000., over=4):
@@ -275,7 +302,7 @@ def main(quick=False):
     sys.stdout.reconfigure(line_buffering=True)
     t0 = time.time()
     res = {}
-    tb, pi, col = read()
+    tb, pi, col, single = read()
     on = (np.abs(col - COLUMN) <= HALF) & (pi >= E_LO) & (pi <= E_HI)
     t = tb[on]
     zero = t[0]
@@ -291,6 +318,11 @@ def main(quick=False):
         print("   %10.4f-%.4f Hz  z = %5.2f  %s" % (a, b, z, w))
     first = [x for x in top if not x[3]][0]
     res["raw"] = [dict(f1=a, f2=b, z=round(z, 2), note=w) for z, a, b, w in top[:8]]
+    peaks, nf = one_transform(t)
+    print("   one Fourier transform of the whole observation, no orbit, %d frequencies; highest peaks:" % nf)
+    for f, pw in peaks:
+        print("   %12.6f Hz  power %.1f" % (f, pw))
+    res["one_transform"] = dict(n=nf, peaks=[[round(f, 6), round(pw, 1)] for f, pw in peaks])
 
     print("\n2. Circular orbits of 15 minutes to 25 hours around that frequency")
     (Zm, p), best, trials = solve(t, first[1], first[2])
@@ -328,6 +360,23 @@ def main(quick=False):
         z = max(Z2(phase(t, p, h) + d * (t - tc)) for d in np.arange(-6, 7) * .25 / span)
         print("   %.1f x the frequency: Z2 = %.1f at the best of 13 frequencies within 1.5 / span" % (h, z))
         res["Z2_x%.1f" % h] = round(z, 1)
+    print("   2.0 x the frequency exactly: Z2 = %.1f" % Z2(phase(t, p, 2)))
+    one = single[on]
+    for nm, g in (("single", one), ("double", ~one)):
+        z = Z2(phase(t[g], p))
+        print("   %s-pixel events: %6d photons, Z2 = %5.1f, amplitude %.1f %%" % (nm, g.sum(), z, amp(z, g.sum())))
+        res["Z2_" + nm] = round(z, 1)
+    ph = phase(t, p)
+    a0 = np.angle(np.exp(2j * np.pi * ph).sum())
+    cut = np.minimum((t / span * 16).astype(int), 15)
+    oc = []
+    for q in range(16):
+        c = np.exp(2j * np.pi * ph[cut == q]).sum()
+        err = 1 / (2 * np.pi) / np.sqrt(max(2 * abs(c) ** 2 / (cut == q).sum() - 2, 1))
+        oc.append((((np.angle(c) - a0) / (2 * np.pi) + .5) % 1 - .5, err))
+    chi = sum((a / b) ** 2 for a, b in oc)
+    print("   phase in 16 pieces of time: chi2 = %.1f, largest offset %.3f turns" % (chi, max(abs(a) for a, b in oc)))
+    res["phase_by_time"] = [[round(a, 3), round(b, 3)] for a, b in oc]
     for q in range(4):
         g = (t >= q * span / 4) & (t < (q + 1) * span / 4)
         z = Z2(phase(t[g], p))
@@ -358,6 +407,9 @@ def main(quick=False):
     a0 = amp(Zb, len(t))
     print("   semi-amplitude %.1f %% of all photons, %.1f %% of the star's own (background %.0f of %d)" % (a0, a0 * len(t) / (len(t) - bg), bg, len(t)))
     res.update(amplitude=round(a0, 2), amplitude_star=round(a0 * len(t) / (len(t) - bg), 2))
+    nb = neighbours()
+    print("   strongest other source in the images of the two MOS cameras: %.1f %% and %.1f %% of the star's light" % (100 * nb[0][0], 100 * nb[1][0]))
+    res["neighbours"] = [[round(a, 4), round(b)] for a, b in nb]
     near = np.abs(col - COLUMN) <= HALF
     far = (np.abs(col - COLUMN) > 12) & (col > 8) & (col < 62)
     nfar = len(np.unique(col[far]))
@@ -365,8 +417,8 @@ def main(quick=False):
     for a, b in ((500, 1500), (1500, 2000), (2000, 2500), (2500, 3000), (3000, 4000), (4000, 5000), (5000, 7000), (7000, 10000)):
         g = near & (pi >= a) & (pi < b)
         n, z = int(g.sum()), Z2(phase(tb[g], p))
-        nb = (far & (pi >= a) & (pi < b)).sum() / nfar * (2 * HALF + 1)
-        s, e_ = amp(z, n) * n / (n - nb), 100 * np.sqrt(2 / n) * n / (n - nb)
+        sk = (far & (pi >= a) & (pi < b)).sum() / nfar * (2 * HALF + 1)
+        s, e_ = amp(z, n) * n / (n - sk), 100 * np.sqrt(2 / n) * n / (n - sk)
         print("   %.1f-%.1f keV: %6d photons, Z2 = %5.1f, star %.1f +- %.1f %%" % (a / 1e3, b / 1e3, n, z, s, e_))
         res["energy"].append([a, b, n, round(z, 1), round(s, 1), round(e_, 1)])
 
