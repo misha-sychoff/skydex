@@ -127,7 +127,8 @@ def raw_scan(t, T=512, rate=4096, lo=60, hi=1200):
     f = np.arange(lo * T, hi * T) / T
     near = lambda q, c: abs(q - c * round(q / c)) < .15
     hits = []
-    cs = np.r_[0, np.cumsum(S - 2)]
+    S = S.astype(float) * 2 * M / S.mean()            # noise level: 2 per piece
+    cs = np.r_[0, np.cumsum(S - 2 * M)]
     for w in (1, 2, 3, 4, 6, 8, 12, 16):
         z = (cs[w:] - cs[:-w]) / (2 * np.sqrt(w * M))
         for i in np.argsort(-z)[:400]:
@@ -271,6 +272,7 @@ def fit(t, p, free=4, it=600):
 
 # ---------------------------------------------------------------- everything
 def main(quick=False):
+    sys.stdout.reconfigure(line_buffering=True)
     t0 = time.time()
     res = {}
     tb, pi, col = read()
@@ -388,19 +390,21 @@ def main(quick=False):
         res.update(control_z=[round(float(np.median(zs)), 2), round(float(max(zs)), 2)], control_Z2=[round(float(np.median(Zs)), 1), round(float(max(Zs)), 1)])
 
     # delay of the pulse around the orbit: frequency fixed, orbit NOT removed
-    ph_orb = ((t - p[3]) / p[2]) % 1
+    place = ((t - p[3]) / p[2]) % 1
     raw = p[0] * (t - tc)
     ref = np.angle(np.exp(2j * np.pi * phase(t, p)).sum())
-    lines = ["orbit,delay_ms,error_ms,model_ms"]
+    lines, chi = ["orbit,delay_ms,error_ms,model_ms"], []
     for k in range(16):
-        g = (ph_orb >= k / 16) & (ph_orb < (k + 1) / 16)
+        g = (place >= k / 16) & (place < (k + 1) / 16)
         z = np.exp(2j * np.pi * raw[g]).sum()
         m = p[1] * 1e3 * np.sin(2 * np.pi * (k + .5) / 16)
-        d = ((np.angle(z) - ref) / (2 * np.pi) - m / 1e3 * p[0] + .5) % 1 - .5
+        off = (((np.angle(z) - ref) / (2 * np.pi) - m / 1e3 * p[0] + .5) % 1 - .5) * 1e3 / p[0]
         err = 1 / (2 * np.pi) / np.sqrt(max(2 * abs(z) ** 2 / g.sum() - 2, 1)) * 1e3 / p[0]
-        lines.append("%.5f,%.3f,%.3f,%.3f" % ((k + .5) / 16, m + d * 1e3 / p[0], err, m))
+        lines.append("%.4f,%.2f,%.2f," % ((k + .5) / 16, m + off, err))
+        chi.append(off / err)
+    for k in range(61):
+        lines.append("%.4f,,,%.3f" % (k / 60, p[1] * 1e3 * np.sin(2 * np.pi * k / 60)))
     open(os.path.join(HERE, "delay.csv"), "w").write("\n".join(lines) + "\n")
-    chi = [(float(x.split(",")[1]) - float(x.split(",")[3])) / float(x.split(",")[2]) for x in lines[1:]]
     print("\n6. Delay of the pulse around the orbit written to delay.csv (chi2 = %.1f for 16 points, 5 fitted parameters)" % np.sum(np.square(chi)))
     H = np.histogram(phase(t, p) % 1, 20, (0, 1))[0]
     res["profile_20_bins"] = H.tolist()
