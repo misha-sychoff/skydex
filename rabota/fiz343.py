@@ -16,6 +16,13 @@ class Kub:
         if s.dob is not None and i in s.dob: y=y+s.dob[i]
         return y*s.c[i],g*s.c[i],~s.bad[i]
     def stopki(s,klip=True):
+        s._stopki(); s.ostr=torch.zeros(s.N,dtype=torch.bool,device=dev); s.Z0=torch.zeros_like(s.S0); s.Z1=torch.zeros_like(s.S0)
+        for k in range(5):
+            I=torch.nonzero(s.b==k)[:,0]
+            if len(I)<6: continue
+            n=max(4,int(len(I)*.4)); J=I[torch.argsort(s.see[I])[:n]]; s.ostr[J]=True
+            for i in J.tolist(): w,y=s.vklad(i); s.Z0[k]+=w; s.Z1[k]+=w*y
+    def _stopki(s):
         """po kazhdomu fil'tru: summy vesov i znachenij; dlya 'vse krome' vychitaem vklad"""
         s.S0=torch.zeros(5,s.H,s.W,device=dev); s.S1=s.S0.clone(); s.med=s.S0.clone(); s.nb=[int((s.b==k).sum()) for k in range(5)]
         for k in range(5):
@@ -30,9 +37,11 @@ class Kub:
     def okno(s,i,dt):
         """kadry togo zhe fil'tra blizhe dt sutok k kadru i (ih ubiraem iz stopki)"""
         return torch.nonzero((s.b==s.b[i])&((s.t-s.t[i]).abs()<=dt))[:,0].tolist()
-    def shablon(s,i,dt=.02,ubr=None):
-        k=int(s.b[i]); S0,S1=s.S0[k].clone(),s.S1[k].clone()
-        for j in (s.okno(i,dt) if ubr is None else ubr): w,y=s.vklad(j); S0-=w; S1-=w*y
+    def shablon(s,i,dt=.02,ubr=None,ostr=False):
+        k=int(s.b[i]); S0,S1=(s.Z0[k].clone(),s.Z1[k].clone()) if ostr else (s.S0[k].clone(),s.S1[k].clone())
+        for j in (s.okno(i,dt) if ubr is None else ubr):
+            if ostr and not bool(s.ostr[j]): continue
+            w,y=s.vklad(j); S0-=w; S1-=w*y
         ok=S0>1e-6*S0.max(); T=torch.where(ok,S1/S0.clamp(min=1e-12),0.); return T,torch.where(ok,1/S0.clamp(min=1e-12),torch.inf),ok
     def kalib(s,r=3):
         """otnositel'naya yarkost' kadrov po zvezdam (summy 7x7, chtoby shirina izobrazheniya ne meshala)"""
@@ -44,8 +53,14 @@ def smesch(T,R=3): return torch.stack([torch.roll(T,(a,b),(0,1)) for a in range(
 class Podgonka:
     """y_i ~ yadro*T + cvetnoj sdvig + fon; regiony rr x rr"""
     def __init__(s,ku,R=3,rr=2): s.k=ku; s.R=R; s.rr=rr
-    def __call__(s,i,dt=.02,ubr=None):
-        ku=s.k; y,g,ok=ku.x(i); T,vT,oT=ku.shablon(i,dt,ubr); R=s.R; k=int(ku.b[i]); pol=torch.ones_like(oT); pol[:R]=0;pol[-R:]=0;pol[:,:R]=0;pol[:,-R:]=0
+    def obe(s,i,dt=.02,ubr=None):
+        """predskazanie iz polnoj stopki, a u yarkih zvezd iz ostroj"""
+        d=s(i,dt,ubr); s.p1=s.p
+        if float(s.k.Z0[int(s.k.b[i])].max())<=0: d['D']=torch.zeros_like(d['M']); return d
+        e=s(i,dt,ubr,True); s.p2=s.p; s.p=s.p1
+        a=F.max_pool2d(d['T'][None,None]/d['g'],5,1,2)[0,0]; a=((a-5)/20).clamp(0,1)*e['ok'].float(); d['D']=torch.where(e['ok'],e['M']-d['M'],0.); d['M1']=d['M']; d['M']=d['M']+a*d['D']; d['vM']=(1-a)**2*d['vM']+a**2*torch.where(e['ok'],e['vM'],0.); return d
+    def __call__(s,i,dt=.02,ubr=None,ostr=False):
+        ku=s.k; y,g,ok=ku.x(i); T,vT,oT=ku.shablon(i,dt,ubr,ostr); R=s.R; k=int(ku.b[i]); pol=torch.ones_like(oT); pol[:R]=0;pol[-R:]=0;pol[:,:R]=0;pol[:,-R:]=0
         oD=F.max_pool2d((~oT).float()[None,None],2*R+1,1,R)[0,0]==0; A=smesch(T,R); ca=ku.med[min(k+1,4)]-ku.med[max(k-1,0)]; ca=torch.where(ku.med[k]>0,ca,0.); gx=(torch.roll(ca,-1,1)-torch.roll(ca,1,1))/2; gy=(torch.roll(ca,-1,0)-torch.roll(ca,1,0))/2; B=torch.cat([A,gx[None],gy[None],torch.ones_like(T)[None]]); M=torch.zeros_like(T); godn=ok&oD&pol; H,W=T.shape; kk=[]
         sv=T>8*g; rnd=torch.rand_like(T)<.03
         for a in range(s.rr):

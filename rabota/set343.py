@@ -8,16 +8,16 @@ class Gotov:
     """podgotovlennaya yacheika: dlya kazhdogo kadra fizicheskoe predskazanie i normirovka (float16 na videokarte)"""
     def __init__(s,nm,dt=.02,vlozh=None,kad=None,rr=2,tiho=True):
         t0=time.time(); ku=FZ.Kub(nm,vlozh,kad); ku.stopki(); ku.kalib(); ku.stopki(); s.ku=ku; s.N,s.H,s.W=ku.N,ku.H,ku.W; pg=FZ.Podgonka(ku,rr=rr); h=torch.float16
-        s.u=torch.zeros(s.N,s.H,s.W,dtype=h,device=dev); s.M=s.u.clone(); s.T=s.u.clone(); s.s=s.u.clone(); s.ok=torch.zeros(s.N,s.H,s.W,dtype=torch.bool,device=dev); s.vf=s.u.clone(); s.g=torch.zeros(s.N,device=dev); me=[]
+        s.u=torch.zeros(s.N,s.H,s.W,dtype=h,device=dev); s.M=s.u.clone(); s.T=s.u.clone(); s.s=s.u.clone(); s.ok=torch.zeros(s.N,s.H,s.W,dtype=torch.bool,device=dev); s.vf=s.u.clone(); s.D=s.u.clone(); s.g=torch.zeros(s.N,device=dev); me=[]
         y0=ku.m['y']; r0,d0=y0.get('ra',None),y0.get('de',None)
         if r0 is None:
             cr,cp=ku.kad[0]['crval'],ku.kad[0]['crpix']; n=ku.kad[0]['n']; xi=-((n[1]/2)-cp[0])*.25/3600*np.pi/180; et=((n[0]/2)-cp[1])*.25/3600*np.pi/180; D0=np.radians(cr[1]); rho=max(np.hypot(xi,et),1e-12); cc=np.arctan(rho); d0=float(np.degrees(np.arcsin(np.cos(cc)*np.sin(D0)+et*np.sin(cc)*np.cos(D0)/rho))); r0=float(cr[0]+np.degrees(np.arctan2(xi*np.sin(cc),rho*np.cos(D0)*np.cos(cc)-et*np.sin(D0)*np.sin(cc))))
         s.rade=(r0,d0); s.p=torch.zeros(s.N,52,device=dev)
         for i in range(s.N):
-            d=pg(i,dt); k=ku.kad[i]; Mp=d['M'].clamp(min=0); fz=d['g']**2+d['vM'].clamp(min=0)+Mp*(k['k']/max(k['gain'],.3))*ku.c[i]; S=torch.sqrt(fz+(.02*Mp)**2); g=d['g'].median(); s.g[i]=g
-            s.u[i]=torch.where(d['ok'],(d['y']-d['M'])/S,0.).clamp(-3e4,3e4).to(h); s.M[i]=(d['M']/g).clamp(-3e4,6e4).to(h); s.T[i]=(d['T']/g).clamp(-3e4,6e4).to(h); s.s[i]=(S/g).clamp(max=6e4).to(h); s.vf[i]=(torch.sqrt(fz)/S).to(h); s.ok[i]=d['ok']&torch.isfinite(S); q=paral(k['mjd'],r0,d0); z=np.radians(90-max(k.get('alt',45),20)); pa=np.radians(k.get('pa',0.)); s.p[i]=pg.p if getattr(pg,'p',None) is not None else 0.
+            d=pg.obe(i,dt); k=ku.kad[i]; Mp=d['M'].clamp(min=0); fz=d['g']**2+d['vM'].clamp(min=0)+Mp*(k['k']/max(k['gain'],.3))*ku.c[i]; S=torch.sqrt(fz+(.02*Mp)**2); g=d['g'].median(); s.g[i]=g
+            s.u[i]=torch.where(d['ok'],(d['y']-d['M'])/S,0.).clamp(-3e4,3e4).to(h); s.M[i]=(d['M']/g).clamp(-3e4,6e4).to(h); s.T[i]=(d['T']/g).clamp(-3e4,6e4).to(h); s.s[i]=(S/g).clamp(max=6e4).to(h); s.vf[i]=(torch.sqrt(fz)/S).to(h); s.ok[i]=d['ok']&torch.isfinite(S); s.D[i]=(d['D']/S).clamp(-100,100).to(h); q=paral(k['mjd'],r0,d0); z=np.radians(90-max(k.get('alt',45),20)); pa=np.radians(k.get('pa',0.)); s.p[i]=pg.p if getattr(pg,'p',None) is not None else 0.
             me.append([*(1. if BN[c]==k['f'] else 0. for c in range(5)),(k['see']-1.2)*2,float(torch.log(g)),(k.get('am',1.2)-1.3)*3,np.sin(q)*np.tan(z),np.cos(q)*np.tan(z),np.sin(pa),np.cos(pa),np.sin(4*pa),np.cos(4*pa),np.log(k['exp']/40.),float(ku.c[i]-1)*10])
-        s.me=torch.tensor(np.array(me),dtype=torch.float32,device=dev); s.tt=ku.t; s.b=ku.b; sr=torch.stack([1/torch.sqrt(ku.S0[c].median().clamp(min=1e-12)) for c in range(5)]); s.st=torch.asinh(ku.med/sr[:,None,None]).div(3).to(h); s.my=ku.myag; s.va=None; s.t=time.time()-t0
+        s.me=torch.tensor(np.array(me),dtype=torch.float32,device=dev); s.tt=ku.t; s.b=ku.b; sr=torch.stack([1/torch.sqrt(ku.S0[c].median().clamp(min=1e-12)) for c in range(5)]); s.st=torch.asinh(ku.med/sr[:,None,None]).div(3).to(h); s.my=ku.myag; s.va=None; ku.q=ku.bad=ku.C=None; s.t=time.time()-t0
         if not tiho: print('gotova',nm.split('/')[-1],s.N,round(s.t,1),'s',flush=True)
 class LN(nn.Module):
     def __init__(s,c): super().__init__(); s.g=nn.Parameter(torch.ones(c)); s.b=nn.Parameter(torch.zeros(c))
@@ -27,7 +27,7 @@ class Blok(nn.Module):
     def forward(s,x,m): a,b=s.f(m).chunk(2,1); h=s.n(s.d(x)); h=h*(1+a[:,:,None,None])+b[:,:,None,None]; return x+s.o(F.gelu(s.a(h)))
 class Set(nn.Module):
     """U-obraznaya set': popravka k fizicheskomu predskazaniyu i razbros modeli"""
-    def __init__(s,c=(40,72,128),n=(3,3,4),nin=12,nm=16,d=64):
+    def __init__(s,c=(40,72,128),n=(3,3,4),nin=13,nm=16,d=64):
         super().__init__(); s.cfg=dict(c=c,n=n,nin=nin,nm=nm,d=d); s.mk=nn.Linear(52,16); s.mm=nn.Sequential(nn.Linear(nm+16,d),nn.GELU(),nn.Linear(d,d),nn.GELU()); s.i=nn.Conv2d(nin,c[0],3,padding=1)
         s.e1=nn.ModuleList(Blok(c[0],d) for _ in range(n[0])); s.d1=nn.Conv2d(c[0],c[1],2,2); s.e2=nn.ModuleList(Blok(c[1],d) for _ in range(n[1])); s.d2=nn.Conv2d(c[1],c[2],2,2); s.e3=nn.ModuleList(Blok(c[2],d,7) for _ in range(n[2])); s.u2=nn.Conv2d(c[2],4*c[1],1); s.g2=nn.ModuleList(Blok(c[1],d) for _ in range(n[1])); s.u1=nn.Conv2d(c[1],4*c[0],1); s.g1=nn.ModuleList(Blok(c[0],d) for _ in range(n[0])); s.o=nn.Conv2d(c[0],2,3,padding=1); nn.init.zeros_(s.o.weight); nn.init.zeros_(s.o.bias); s.o.bias.data[1]=-2.
     def forward(s,x,me,p):
@@ -46,13 +46,13 @@ def vhod(G,i,z):
     """vhodnye karty dlya kadrov i, kuski z=(y0,x0,h)"""
     L=[]
     for a,(y0,x0,hh,ww) in zip(i,z):
-        c=slice(y0,y0+hh),slice(x0,x0+ww); M=G.M[a][c].float(); T=G.T[a][c].float(); S=G.s[a][c].float(); st=G.st[(slice(None),*c)].float().clone(); st[int(G.b[a])]=torch.asinh(T)/3; L.append(torch.cat([torch.stack([torch.asinh(M)/3,torch.asinh(T)/3,((T-M)/S).clamp(-10,10)/3,G.vf[a][c].float(),torch.log(S.clamp(min=1e-3)).clamp(-3,9)/3,(G.my[a][c].float()/15),G.ok[a][c].float()]),st]))
+        c=slice(y0,y0+hh),slice(x0,x0+ww); M=G.M[a][c].float(); T=G.T[a][c].float(); S=G.s[a][c].float(); st=G.st[(slice(None),*c)].float().clone(); st[int(G.b[a])]=torch.asinh(T)/3; L.append(torch.cat([torch.stack([torch.asinh(M)/3,torch.asinh(T)/3,((T-M)/S).clamp(-10,10)/3,G.D[a][c].float().clamp(-10,10)/3,G.vf[a][c].float(),torch.log(S.clamp(min=1e-3)).clamp(-3,9)/3,(G.my[a][c].float()/15),G.ok[a][c].float()]),st]))
     return torch.stack(L)
 PSH=lambda p: torch.clamp(p*3,-6,6)
 def shag(net,G,i,z,nu=4.,sf=None):
     x=vhod(G,i,z); c=[(slice(a,a+h),slice(b,b+w)) for a,b,h,w in z]; u=torch.stack([G.u[a][q].float() for a,q in zip(i,c)]); ok=torch.stack([G.ok[a][q] for a,q in zip(i,c)]); vf=torch.stack([G.vf[a][q].float() for a,q in zip(i,c)]); ii=torch.as_tensor(i,device=dev)
     with torch.autocast('cuda',dtype=torch.bfloat16): mu,sg=net(x,G.me[ii],PSH(G.p[ii]))
-    v=vf**2+(sg**2 if sf is None else sf**2); r2=(u-mu)**2/v; l=.5*torch.log(v)+(nu+1)/2*torch.log1p(r2/nu); w=ok.float(); return (l*w).sum()/w.sum().clamp(min=1),mu,v
+    v=vf**2+(sg**2 if sf is None else sf**2); r2=(u-mu)**2/v; l=.5*torch.log(v)+(nu+1)/2*torch.log1p(r2/nu); zv=(F.max_pool2d(x[:,1:2],3,1,1)[:,0]>.6).float(); w=ok.float(); w1=w*zv; w0=w*(1-zv); return .5*(l*w0).sum()/w0.sum().clamp(min=1)+.5*(l*w1).sum()/w1.sum().clamp(min=1),mu,v
 def uchit(fajly,vyh,min_=20,B=48,h=96,pul=3,nach=None,lr=2e-3,cfg=None,log=print,dts=(.02,.02,60.,200.),seed=0,na_yach=400,zamena=250):
     torch.manual_seed(seed); rng=np.random.default_rng(seed); net=Set(**(cfg or {})).to(dev); 
     if nach: net.load_state_dict(torch.load(nach,map_location=dev)['w'])
