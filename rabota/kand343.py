@@ -133,7 +133,7 @@ def obrabot(nm,vyh,KK=12,por=7.,vlozh=True,mk=3000):
 if __name__=='__main__':
     pk,pv=sys.argv[1:3]; KK=int(sys.argv[3]) if len(sys.argv)>3 else 12; os.makedirs(pv,exist_ok=True); pust=0
     while pust<60:
-        F_=[f for p in pk.split(',') for f in sorted(glob.glob(p+'/*.npz'),key=os.path.getmtime) if not os.path.exists(f"{pv}/{os.path.basename(f)[:-4]}.npz")]
+        F_=[f for p in pk.split(',') for f in sorted(glob.glob(p+'/*.npz'),key=os.path.getmtime) if not os.path.exists(f"{pv}/{os.path.basename(f)[:-4]}.npz") and not os.path.exists(f"{pv}/{os.path.basename(f)[:-4]}.npz.zanyato")][:1]
         if not F_: pust+=1; time.sleep(20); continue
         pust=0
         for f in F_:
