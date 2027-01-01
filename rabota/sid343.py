@@ -11,7 +11,7 @@ class Sid:
         nb=torch.tensor(ku.nb,device=dev).float(); wb=torch.where(est,1/(sb**2),0.); Tr=(T*wb[:,None,None]).sum(0)/wb.sum(); num=torch.stack([korob(T[c].clamp(min=0)) for c in range(5)]); den=korob(Tr.clamp(min=0)); srn=1/torch.sqrt(wb.sum()); cb=(num/den.clamp(min=srn*.5)).clamp(.02,8); cb=torch.where(den>srn*.8,cb,1.); s.T,s.Tr,s.cb=T,Tr,cb
         gk=torch.tensor([k['k']/max(k['gain'],.3) for k in ku.kad],device=dev).float()*ku.c; s.gk=gk; s.sg=torch.stack([F.interpolate(ku.E[i:i+1,None],size=((ku.E.shape[1]-1)*16+1,(ku.E.shape[2]-1)*16+1),mode='bilinear',align_corners=True)[0,0].half() for i in range(N)]); s.sg=F.pad(s.sg.float()[None],(0,max(0,W-s.sg.shape[2]),0,max(0,H-s.sg.shape[1])),mode='replicate')[0,:,:H,:W].half()
         # yarkie pikseli dlya razlozheniya
-        sm=torch.stack([ (s.sg[i].float()*ku.c[i])[::4,::4].median() for i in range(N)]); torch.manual_seed(seed); sn=(T/torch.stack([sm[ku.b==c].median() if est[c] else torch.tensor(1e9,device=dev) for c in range(5)])[:,None,None]); j=torch.nonzero(((sn>25).sum(0)>=min(3,int(est.sum())))&(Tr<8000)); j=j[torch.randperm(len(j),device=dev)[:np_]]; s.nj=len(j)
+        sm=torch.stack([ (s.sg[i].float()*ku.c[i])[::4,::4].median() for i in range(N)]); torch.manual_seed(seed); sn=(T/torch.stack([sm[ku.b==c].median() if est[c] else torch.tensor(1e9,device=dev) for c in range(5)])[:,None,None]); j=torch.nonzero(((sn>12).sum(0)>=min(3,int(est.sum())))&(Tr<8000)); j=j[torch.randperm(len(j),device=dev)[:np_]]; s.nj=len(j)
         Y,V,OK=s.kuski(j[:,0],j[:,1]); tb=T[:,j[:,0],j[:,1]]; tr=Tr[j[:,0],j[:,1]].clamp(min=1e-3); c_=cb[:,j[:,0],j[:,1]]; m=(c_[ku.b]*tr); D=(Y-tb[ku.b])/m; Wt=OK.float()/(V/m**2+.01**2); Wt=torch.where(D.abs()<.7,Wt,0.)
         D0=torch.where(Wt>0,D,0.); D0=D0-(onb@((onb.T@(D0*(Wt>0)))/(onb.T@(Wt>0).float()).clamp(min=1))); wn=torch.sqrt(Wt.mean(0)); U,_,_=torch.linalg.svd((D0*wn).double()@(D0*wn).double().T); A=U[:,:K].float()
         def norm(A): A=A-onb@((onb.T@A)/onb.sum(0)[:,None].clamp(min=1)); q,r=torch.linalg.qr(A); return q*np.sqrt(N)
@@ -24,11 +24,11 @@ class Sid:
         s.polnoe(dt); ku.q=ku.bad=ku.C=None; s.sg=None; torch.cuda.empty_cache() if dev=='cuda' else None; s.t=time.time()-t0
         if not tiho: print('sid',nm.split('/')[-1],'kadrov',N,'K',K,'yarkih',s.nj,'otkliki',s.tau.cpu().numpy().round(3)[:6],round(s.t1,1),round(s.t,1),'s',flush=True)
     def kuski(s,y,x):
-        ku=s.ku; sg=s.sg[:,y,x].float()*ku.c[:,None]; Y=torch.sinh(ku.q[:,y,x].float()/20.)*2.*sg
+        ku=s.ku; sg=s.sg[:,y,x].float()*ku.c[:,None]; Y=torch.where(ku.bad[:,y,x],0.,torch.sinh(ku.q[:,y,x].float()/20.)*2.*sg)
         if ku.dob: raise RuntimeError('vlozheniya: kuski tol\'ko cherez ryad()')
         Tm=s.T[s.b][:,y,x] if False else s.T[:,y,x][s.b].clamp(min=0); return Y,sg**2+Tm*s.gk[:,None],~ku.bad[:,y,x]
     def ryad(s,a,b):
-        ku=s.ku; sg=s.sg[:,a:b].float()*ku.c[:,None,None]; Y=torch.sinh(ku.q[:,a:b].float()/20.)*2.*s.sg[:,a:b].float()
+        ku=s.ku; sg=s.sg[:,a:b].float()*ku.c[:,None,None]; Y=torch.where(ku.bad[:,a:b],0.,torch.sinh(ku.q[:,a:b].float()/20.)*2.*s.sg[:,a:b].float())
         if ku.dob:
             for i,L in ku.dob.items():
                 for y0,x0,p in L:
