@@ -69,6 +69,16 @@ def shtampy(s,Fm,y,x,zn,okn,gn,h=10):
     return O.clamp(-4,6).half().cpu().numpy()
 def nebo(kad,y,x,g=4):
     x0,y0=kad[0]['crpix']; c=(g+1)/2; xi=-(g*x+c-x0)*.25/3600*np.pi/180; et=(g*y+c-y0)*.25/3600*np.pi/180; D0=np.radians(kad[0]['crval'][1]); rho=np.maximum(np.hypot(xi,et),1e-12); c_=np.arctan(rho); de=np.arcsin(np.cos(c_)*np.sin(D0)+et*np.sin(c_)*np.cos(D0)/rho); ra=kad[0]['crval'][0]+np.degrees(np.arctan2(xi*np.sin(c_),rho*np.cos(D0)*np.cos(c_)-et*np.sin(D0)*np.sin(c_))); return ra%360,np.degrees(de)
+SNT=None
+def mesta(kad,H,W,g):
+    """izvestnye sverhnovye (spisok /content/sn/sn.csv) vnutri yacheiki: nomer stroki, y, x. poisku eti mesta ne soobshchayutsya"""
+    global SNT
+    if SNT is None:
+        try: import csv; R=list(csv.DictReader(open('/content/sn/sn.csv'))); SNT=(np.array([float(r['ra']) for r in R]),np.array([float(r['de']) for r in R]))
+        except Exception: SNT=(np.zeros(0),np.zeros(0))
+    ra,de=SNT; R0,D0=map(np.radians,kad[0]['crval']); x0,y0=kad[0]['crpix']; r,d=np.radians(ra),np.radians(de); q=np.sin(D0)*np.sin(d)+np.cos(D0)*np.cos(d)*np.cos(r-R0); k=.25/3600*np.pi/180; c=(g+1)/2
+    with np.errstate(all='ignore'): xi=np.cos(d)*np.sin(r-R0)/q; et=(np.cos(D0)*np.sin(d)-np.sin(D0)*np.cos(d)*np.cos(r-R0))/q
+    x=(x0-xi/k-c)/g; y=(y0+et/k-c)/g; j=np.flatnonzero((q>.9)&(x>8)&(x<W-9)&(y>8)&(y<H-9)); return j,y[j],x[j]
 def obrabot(nm,vyh,KK=12,por=7.,vlozh=True,mk=3000):
     t0=time.time(); rng=np.random.default_rng(sum(map(ord,nm.split('/')[-1]))); D,L={},[]
     if vlozh: ku=FZ.Kub(nm); ku.stopki(); D,L=vlozhit2(ku,rng); del ku
@@ -115,10 +125,11 @@ def obrabot(nm,vyh,KK=12,por=7.,vlozh=True,mk=3000):
             for q_,z_ in zip(gI,zi_): po[int(q_)]=po.get(int(q_),0)+z_**2
             e.setdefault('dg',[]).append((a,round(float(np.sqrt((zi_**2).sum())),1),int((np.abs(zi_)>3).sum()),sum(v>20 for v in po.values()),len(set(gI.tolist()))))
     V={k:np.concatenate([c[k] for c in VS]) for k in VS[0]} if VS else {}
+    mj,my,mx=mesta(kad,H,W,GP); yi=torch.tensor(np.round(my).astype(int),device=dev); xi_=torch.tensor(np.round(mx).astype(int),device=dev); M_=dict(M_j=mj,M_y=my,M_x=mx,M_f=f[:,yi,xi_].T.cpu().numpy(),M_w=w[:,yi,xi_].T.cpu().numpy(),M_T=Tp[yi,xi_].cpu().numpy())
     if VS: V['ra'],V['de']=nebo(kad,V['y'],V['x'],GP)
     nash=set(int(v) for v in V.get('vl',[]) if v>=0); Lo=[dict(v=e['v'],kl=e['kl'],mag=round(e['mag'],2),am=e.get('am',1.),i=e['i'],y=round(e['y'],1),x=round(e['x'],1),nash=j in nash,dg=e.get('dg'),pr=e.get('pr')) for j,e in enumerate(L)]
     meta=dict(nm=nm.split('/')[-1],y=s.ku.m['y'],N=N,K=s.K,g=GP,nc0=nc0,kad=[(round(float(k['mjd']),4),k['f'],int(g_),round(float(k['see']),2)) for k,g_ in zip(kad,gn)],sez=[(round(float(t[sz==a].min()),1),round(float(t[sz==a].max()),1),int((sz==a).sum())) for a in range(sz.max()+1)],L=Lo,sek=(round(t1-t0,1),round(time.time()-t0,1)))
-    np.savez_compressed(vyh+'.ch.npz',meta=json.dumps(meta,default=float),S=np.concatenate(SH) if SH else np.zeros((0,7,21,21),np.float16),LF=np.concatenate(LF) if LF else np.zeros((0,N)),LE=np.concatenate(LE) if LE else np.zeros((0,N)),**{'v_'+k:v for k,v in V.items()}); os.replace(vyh+'.ch.npz',vyh); return nc0,len(V.get('y',[])),s
+    np.savez_compressed(vyh+'.ch.npz',meta=json.dumps(meta,default=float),S=np.concatenate(SH) if SH else np.zeros((0,7,21,21),np.float16),LF=np.concatenate(LF) if LF else np.zeros((0,N)),LE=np.concatenate(LE) if LE else np.zeros((0,N)),**M_,**{'v_'+k:v for k,v in V.items()}); os.replace(vyh+'.ch.npz',vyh); return nc0,len(V.get('y',[])),s
 if __name__=='__main__':
     pk,pv=sys.argv[1:3]; KK=int(sys.argv[3]) if len(sys.argv)>3 else 12; os.makedirs(pv,exist_ok=True); pust=0
     while pust<60:
