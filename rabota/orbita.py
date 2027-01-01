@@ -4,20 +4,37 @@ from numba import njit,prange
 from scipy.optimize import minimize
 FS=4096; FLO=60.; FHI=1200.; VM=1e-4
 SRC=r'''
-extern "C" __global__ void resh(const float* P,const short* sh,const int M,const int NF,const int nt,const int j0,const int nj,const int t0,float* best,int* arg){
- int i=blockIdx.x*blockDim.x+threadIdx.x; if(i>=nj) return; int j=j0+i; float b=best[j]; int a=arg[j];
- for(int t=0;t<nt;t++){ const short* s=sh+(long)t*M; float q=0.f;
-#pragma unroll 4
-  for(int k=0;k<M;k++) q+=P[(long)k*NF+j+s[k]];
-  if(q>b){b=q;a=t0+t;} }
- best[j]=b; arg[j]=a; }
+#define WG 256
+#define PD 14
+#define WD (WG+2*PD)
+#define RR 40
+extern "C" __global__ void chast(const float* __restrict__ P,const int* __restrict__ sh,const int NF,const int nt,const int j0,const int nj,float* __restrict__ acc){
+ __shared__ float L[RR*WD]; const int b=blockIdx.x*WG,x=threadIdx.x;
+ for(int e=x;e<RR*WD;e+=WG){ const int r=e/WD,c=e-r*WD; L[e]=P[(size_t)r*NF+j0+b-PD+c]; }
+ __syncthreads();
+ const int i=b+x; if(i>=nj) return; const float* p0=L+PD+x; const int* s=sh; float* a=acc+i;
+ for(int t=0;t<nt;t++){ float q=0.f; const float* p=p0;
+#pragma unroll
+  for(int k=0;k<RR/4;k++){ const int w=s[k]; q+=p[(int)(signed char)(w)]; q+=p[WD+(int)(signed char)(w>>8)]; q+=p[2*WD+(int)(signed char)(w>>16)]; q+=p[3*WD+(w>>24)]; p+=4*WD; }
+  *a+=q; a+=nj; s+=RR/4; }
+}
+extern "C" __global__ void luchshe(const float* __restrict__ acc,const int nt,const int nj,const int j0,const int t0,float* best,int* arg){
+ const int i=blockIdx.x*WG+threadIdx.x; if(i>=nj) return; float b=best[j0+i]; int a=arg[j0+i]; const float* c=acc+i;
+ for(int t=0;t<nt;t++){ const float q=*c; c+=nj; if(q>b){b=q;a=t0+t;} }
+ best[j0+i]=b; arg[j0+i]=a; }
 '''
 _K=None
 def yadro():
     global _K
     if _K is None:
-        import cupy as cp; _K=cp.RawModule(code=SRC,options=('-use_fast_math',)).get_function('resh')
+        import cupy as cp; m=cp.RawModule(code=SRC,options=('-use_fast_math',)); _K=(m.get_function('chast'),m.get_function('luchshe'))
     return _K
+def slozhit(P,M,NF,sh,j0,nj,t0,best,arg,acc):
+    """sh: cupy int8 (nt,MR) , MR kratno 40"""
+    import cupy as cp
+    k1,k2=yadro(); nt,MR=sh.shape; A=acc[:nt*nj]; A[:]=0; g=((nj+255)//256,)
+    for c in range(0,MR,40): k1(g,(256,),(P[c:],cp.ascontiguousarray(sh[:,c:c+40]).view(cp.int32).ravel(),NF,nt,j0,nj,A))
+    k2(g,(256,),(A,nt,nj,j0,t0,best,arg))
 def kuski(t,T,dolya=.5,mn=100):
     """t otsortirovano, s -> [(i0,i1,a0)] kuski po T ot nachala kazhdogo nepreryvnogo uchastka"""
     L=[]; g=np.flatnonzero(np.diff(t)>min(T*.25,30.)); b=np.r_[t[0],t[g+1]]; e=np.r_[t[g],t[-1]]
@@ -33,14 +50,14 @@ def spektry(t,T,maska=None,fon_hz=3.):
     from scipy.ndimage import median_filter
     L=kuski(t,T); M=len(L)
     if M<3: return None
-    N=FS*T*2; df=1./(2*T); lo=int(FLO/df); hi=int(FHI/df); pad=int(.06/df)+8; P=cp.zeros((M,hi-lo+2*pad),cp.float32); n=np.array([i1-i0 for i0,i1,_ in L],float); w=n/n.mean(); c=np.array([a0+T/2. for _,_,a0 in L])
+    N=FS*T*2; df=1./(2*T); lo=int(FLO/df); hi=int(FHI/df); pad=32; MR=-(-M//40)*40; P=cp.zeros((MR,hi-lo+2*pad),cp.float32); n=np.array([i1-i0 for i0,i1,_ in L],float); w=n/n.mean(); c=np.array([a0+T/2. for _,_,a0 in L])
     for k,(i0,i1,a0) in enumerate(L):
         ix=cp.asarray(((t[i0:i1]-a0)*FS).astype(np.int32)); v=cp.bincount(ix,minlength=N)[:N].astype(cp.float32); A=cp.fft.rfft(v)[lo-pad:hi+pad]; P[k]=(A.real**2+A.imag**2)*(2./(i1-i0)); del v,A
-    m=(P*cp.asarray(w,cp.float32)[:,None]).sum(0)/w.sum(); b=max(1,int(.25/df)); q=m[:len(m)//b*b].reshape(-1,b); q=cp.median(q,1)/.6931*1. if False else q.mean(1); q=cp.asnumpy(q); f_=median_filter(q,2*int(fon_hz/.25/2)+1,mode='nearest'); F=np.interp(np.arange(len(m)),(np.arange(len(q))+.5)*b,f_); P=(P/cp.asarray(F,cp.float32)[None]-1.)*2.
+    Q=P[:M]; m=(Q*cp.asarray(w,cp.float32)[:,None]).sum(0)/w.sum(); b=max(1,int(.25/df)); q=m[:len(m)//b*b].reshape(-1,b); q=cp.median(q,1)/.6931*1. if False else q.mean(1); q=cp.asnumpy(q); f_=median_filter(q,2*int(fon_hz/.25/2)+1,mode='nearest'); F=np.interp(np.arange(len(m)),(np.arange(len(q))+.5)*b,f_); Q/=cp.asarray(F,cp.float32)[None]; Q-=1.; Q*=2.
     if maska is not None:
-        fr=(np.arange(lo-pad,hi+pad))*df; g=cp.asarray(maska(fr)); P[:,g]=0
+        fr=(np.arange(lo-pad,hi+pad))*df; g=cp.asarray(maska(fr)); Q[:,g]=0
     # odinochnye ogromnye vybrosy (sryvy chasov, pomekhi) ogranichit'
-    P=cp.minimum(P,60.)*cp.asarray(w,cp.float32)[:,None]
+    cp.minimum(Q,60.,out=Q); Q*=cp.asarray(w,cp.float32)[:,None]
     return P,w,c,lo*df,df,pad
 def setka(T,c,JT,Pmin=600.,Pmax=86400.,kv=1.5):
     """orbity: [(K,[Omega],nphi)]"""
@@ -52,22 +69,22 @@ def poisk(t,T,JT,maska=None,nt=256,top=40,razn=.25,peremesh=None):
     import cupy as cp
     R=spektry(t,T,maska)
     if R is None: return None
-    P,w,c,f0,df,pad=R; M,NF=P.shape; nj=NF-2*pad; best=cp.full(NF,-1e9,cp.float32); arg=cp.full(NF,-1,cp.int32); cc=c.copy()
+    P,w,c,f0,df,pad=R; MR,NF=P.shape; M=len(w); nj=NF-2*pad; best=cp.full(NF,-1e9,cp.float32); arg=cp.full(NF,-1,cp.int32); cc=c.copy(); acc=cp.zeros(nt*nj,cp.float32)
     if peremesh is not None: cc=c[np.random.default_rng(peremesh).permutation(M)]
-    u=cp.asarray(cc-cc.mean(),cp.float32); O,span=setka(T,np.sort(cc),JT); ker=yadro(); tab=[(0.,0.,0.)]; n=1; sh=cp.zeros((1,M),cp.int16); ker(((nj+255)//256,),(256,),(P,sh,M,NF,1,pad,nj,0,best,arg)); raw=best.copy(); ops=0
+    u=cp.asarray(np.r_[cc-cc.mean(),np.zeros(MR-M)],cp.float32); O,span=setka(T,np.sort(cc),JT); tab=[(0.,0.,0.)]; n=1; sh=cp.zeros((1,MR),cp.int8); slozhit(P,M,NF,sh,pad,nj,0,best,arg,acc); raw=best.copy(); ops=0
     for K,W,nf in O:
-        j1=max(0,int((K/VM-f0)/df)); 
+        j1=max(0,int((K/VM-f0)/df))
         if j1>=nj: break
         ph=np.arange(nf)*2*np.pi/nf; G=np.stack(np.meshgrid(W,ph,indexing='ij'),-1).reshape(-1,2)
         for a in range(0,len(G),nt):
-            g=G[a:a+nt]; s=cp.rint(2*T*K*cp.cos(cp.asarray(g[:,0],cp.float32)[:,None]*u[None]+cp.asarray(g[:,1],cp.float32)[:,None])).astype(cp.int16); ker(((nj-j1+255)//256,),(256,),(P,s,M,NF,len(g),pad+j1,nj-j1,n,best,arg)); tab+= [(K,x,y) for x,y in g]; n+=len(g); ops+=len(g)*M*(nj-j1)
+            g=G[a:a+nt]; s=cp.rint(2*T*K*cp.cos(cp.asarray(g[:,0],cp.float32)[:,None]*u[None]+cp.asarray(g[:,1],cp.float32)[:,None])).astype(cp.int8); slozhit(P,M,NF,s,pad+j1,nj-j1,n,best,arg,acc); tab+=[(K,x,y) for x,y in g]; n+=len(g); ops+=len(g)*M*(nj-j1)
         cp.cuda.Stream.null.synchronize()
     sg=2*np.sqrt((w**2).sum()); z=cp.asnumpy(best[pad:pad+nj])/sg; ar=cp.asnumpy(arg[pad:pad+nj]); z0=cp.asnumpy(raw[pad:pad+nj])/sg; fr=f0+np.arange(nj)*df; D=[]; zz=z.copy(); r=int(razn/df)
     for _ in range(top):
         i=int(zz.argmax())
         if zz[i]<=0: break
         K,W,ph=tab[ar[i]]; D.append(dict(T=T,z=round(float(z[i]),2),f=float(fr[i]),K=K,P=(2*np.pi/W if W else 0.),ph=float(ph),z0=round(float(z0[max(0,i-r):i+r+1].max()),2))); zz[max(0,i-r):i+r+1]=-9
-    del P,best,arg,raw
+    del P,best,arg,raw,acc
     return D,dict(T=T,M=M,nt=n,nj=nj,tm=float(cc.mean()),span=span,ops=ops,ws=float((w**2).sum()/w.sum()**2*M))
 # ------------------------------------------------ svyaznoj doschet
 def szhat(t,fr,dt):
