@@ -98,7 +98,8 @@ def without_flares(gti, t, pi, step=16.0, limit=2.0):
         n = max(1, int(np.ceil((b - a) / step)))
         e = np.minimum(a + step * np.arange(n + 1), b)
         c = np.diff(np.searchsorted(hard, e)) / np.maximum(np.diff(e), 1.0)
-        bad = np.convolve(c > limit, np.ones(3), "same") > 0
+        bad = c > limit
+        bad = bad | np.r_[bad[1:], False] | np.r_[False, bad[:-1]]
         cut += np.diff(e)[bad].sum()
         for i in np.flatnonzero(~bad):
             if out and abs(out[-1][1] - e[i]) < 1e-6:
