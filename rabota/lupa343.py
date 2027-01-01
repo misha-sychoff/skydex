@@ -67,7 +67,7 @@ def kusok(a):
 def mof(fw,dy,dx,n=2*HW+1,be=3.):
     a=fw/2/np.sqrt(2**(1/be)-1); v=np.arange(n)-n//2; X,Y=np.meshgrid(v,v); p=(1+((X-dx)**2+(Y-dy)**2)/a**2)**-be; return p/(np.pi*a*a/(be-1))
 SH=(.35,.5,.65,.8,.9,1.,1.1,1.25,1.5,2.,3.)
-def podgon(L,fw,shir=SH,rad=12,mx=3.,zn=1):
+def podgon(L,fw,shir=SH,rad=12,mx=5.,zn=1,nac=(0.,0.)):
     """obshchee mesto i obshchij mnozhitel' shiriny dlya vseh kadrov; potok i fon svoi u kazhdogo"""
     c=HW; g=slice(c-rad,c+rad+1); D=[]; 
     for A,s,_ in L: a=A[g,g]; v=np.isfinite(a); D.append((np.where(v,a,0.).astype(np.float64),v/s**2))
@@ -75,7 +75,7 @@ def podgon(L,fw,shir=SH,rad=12,mx=3.,zn=1):
     def chi(sh,dy,dx,polno=False):
         P=np.array([mof(f*sh,dy,dx,n) for f in fw]); sw=W.sum((1,2)); wp=(W*P).sum((1,2)); wpp=(W*P*P).sum((1,2)); wd=(W*D_).sum((1,2)); wpd=(W*P*D_).sum((1,2)); det=np.maximum(sw*wpp-wp**2,1e-30); a=(sw*wpd-wp*wd)/det; b=(wd-a*wp)/np.maximum(sw,1e-30); e=np.sqrt(sw/det); c2=(W*(D_-a[:,None,None]*P-b[:,None,None])**2).sum((1,2)); return (a,e,c2,(W>0).sum((1,2))) if polno else c2.sum()
     for sh in shir:
-        y=x=0.; st=1.5; c0=chi(sh,0,0)
+        y,x=nac; st=1.5; c0=chi(sh,y,x)
         while st>=.18:
             dv=False
             for dy,dx in ((st,0),(-st,0),(0,st),(0,-st)):
@@ -102,11 +102,11 @@ def odin(r):
     if len(A)<2: return r['id'],None
     zn=r.get('zn',1); SB,sb=stopka([o[int(i)] for i in B],see[B]/.25); SA,sa=stopka([o[int(i)] for i in A],see[A]/.25); R={}
     for b in bd: j=[i for i in B if f[i]==b]; R[b]=stopka([o[int(i)] for i in j],see[j]/.25)[0] if len(j)>1 else SB
-    L=[(zn*(o[int(i)][0]-R[f[i]]),float(np.hypot(o[int(i)][1],0.)),o[int(i)][2]) for i in A]; fw=see[A]/.25; p=podgon(L,fw); p0=podgon([(zn*o[int(i)][0],)+o[int(i)][1:] for i in B],see[B]/.25,shir=(1.,),mx=.1) if len(B)>1 else None
+    L=[(zn*(o[int(i)][0]-R[f[i]]),float(np.hypot(o[int(i)][1],0.)),o[int(i)][2]) for i in A]; fw=see[A]/.25; p=podgon(L,fw,nac=(g*r.get('dy',0.),g*r.get('dx',0.))); p0=podgon([(zn*o[int(i)][0],)+o[int(i)][1:] for i in B],see[B]/.25,shir=(1.,),mx=0.,nac=(p['dy'],p['dx'])) if len(B)>1 else None
     # mesto po otdel'nym kadram (tol'ko gde yarko)
     ms=[]
     for l,w,a,e in zip(L,fw,p['a'],p['e']):
-        if a>6*e: q=podgon([l],[w],shir=(1.,)); ms.append((q['dy'],q['dx']))
+        if a>6*e: q=podgon([l],[w],shir=(1.,),nac=(p['dy'],p['dx'])); ms.append((q['dy'],q['dx']))
     ms=np.array(ms).reshape(-1,2); SD,sd=stopka(L,fw); z=p['a']/p['e']; return r['id'],dict(sh=p['sh'],d1=p['d1'],dy=p['dy'],dx=p['dx'],chi=p['chi'],chi0=p['chi0'],nk=len(A),nv=len(B),S=float((p['a']/p['e']**2).sum()/np.sqrt((1/p['e']**2).sum())),razb=float(np.hypot(*ms.std(0))) if len(ms)>2 else -1.,nms=len(ms),myag=float(np.mean([o[int(i)][2] for i in A])),vne=float((p0['a']/p0['e']**2).sum()/np.sqrt((1/p0['e']**2).sum())) if p0 else 0.,kad=[(round(float(t[i]),3),f[i],round(float(a),2),round(float(e),2)) for i,a,e in zip(A,p['a'],p['e'])],st=np.stack([SA,SB,SD]))
 def nachalo(P):
     global PUT

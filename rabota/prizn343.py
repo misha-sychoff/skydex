@@ -31,6 +31,8 @@ def prizn(z):
         ng+=two; dr=np.maximum(dr,d); sp+=two&(mn>.45*mx)
     P['nav_par']=ng; P['nav_razn']=dr; P['nav_sogl']=sp
     ut,it,Ot=_on(g[:,None]); A=(f*W)@Ot; B=W@Ot; S_=np.where(B>0,A/np.sqrt(np.maximum(B,1e-20)),0.); P['nav_vid']=(S_>4).sum(1); P['nav_max']=S_.max(1)/np.maximum(np.sqrt((S_**2).sum(1)),1e-9); noch=gruppy(mj,.4); un,i_,On=_on(noch[:,None]); S2=np.where(W@On>0,((f*W)@On)/np.sqrt(np.maximum(W@On,1e-20)),0.); P['noch_vid']=(S2>3).sum(1); P['noch']=((win@On)>0).sum(1)
+    # te zhe pikseli matricy v drugoe vremya: defekt tam byl by vsegda, nebesnoe sobytie net
+    vid=(S_>4)[:,it]; est=ok&(s2<(F[:,None]/3.5)**2); pust=est&vid&(f<.3*F[:,None]); P['nav_pust']=pust.sum(1); P['nav_pustg']=((pust@On)>0).sum(1); P['vid_kadr']=(est&(f>.5*F[:,None])).sum(1)
     vn=ok&~win; B0=(w2*vn).sum(1); f0=(f*w2*vn).sum(1)/np.maximum(B0,1e-20); P['vne_sig']=f0*np.sqrt(B0); P['vne_dol']=f0/np.maximum(F,1e-6); pv=np.where(vn,f*w,0.); P['vne_mx']=pv.max(1); P['vne_mn']=pv.min(1); P['vne_rms']=np.sqrt((np.clip(pv,-20,20)**2).sum(1)/np.maximum(vn.sum(1),1))
     for c in range(5): j=(b==c)[None]; B_=(W*j).sum(1); P[f'F{c}']=np.where(B_>0,(f*W*j).sum(1)/np.maximum(B_,1e-20)/np.maximum(F,1e-6),0.).clip(-5,9); P[f'sF{c}']=np.where(B_>0,1/np.sqrt(np.maximum(B_,1e-20))/np.maximum(F,1e-6),9.).clip(0,9)
     for k in ('S','cn','mn','ni','nd','z3','cc','hi','hi0','dy','dx','fl','n','T','Ty','pik'): P['v_'+k]=V[k]

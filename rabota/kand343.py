@@ -44,9 +44,9 @@ def sezony(t):
         a+=t[j]-t[i]>90; b+=t[j]-t[i]>.4; sz[j]=a; no[j]=b
     return sz,no
 def navedeniya(kad):
-    """nomer navedeniya: to zhe pole = te zhe pikseli i bliki. defekty i bliki povtoryayutsya vnutri odnogo polya (i pri povorote kamery), nebo net"""
+    """nomer navedeniya: to zhe pole I tot zhe povorot kamery = te zhe pikseli matricy. perekrestnye pomehi i goryachie pikseli povtoryayutsya vnutri takoj pary, nebo net"""
     import re; D={}; o=[]
-    for k in kad: m=re.search(r'ps1_\d+_\d+',k.get('reg','')); q=m.group(0) if m else k.get('reg','')[:30]; o.append(D.setdefault(q,len(D)))
+    for k in kad: m=re.search(r'ps1_\d+_\d+',k.get('reg','')); q=(m.group(0) if m else k.get('reg','')[:30],int(round(k.get('pa',0.)/3.))); o.append(D.setdefault(q,len(D)))
     return np.array(o)
 def epohi(ti,mx=11):
     """gruppy nochej vnutri sezona (razryv > 2.5 sut), ne bol'she mx"""
@@ -104,7 +104,7 @@ def obrabot(nm,vyh,KK=12,por=7.,vlozh=True,mk=3000):
                 kp=(mn>=1)&(z3>=2)&(cc>.45)&(hi<2.6)&(flg<.5)&(nk>=4); jj=torch.nonzero(kp)[:,0]
                 if not len(jj): continue
                 okn=torch.zeros(N,len(jj),dtype=torch.bool,device=dev); okn[It]=ok_[:,jj]; SH.append(shtampy(s,None,y[jj],x[jj],torch.full((len(jj),),zn,device=dev),okn,gn)); LF.append(f[:,y[jj],x[jj]].T.cpu().numpy()); LE.append(w[:,y[jj],x[jj]].T.cpu().numpy()); fa,wa=f[:,y[jj],x[jj]].float(),w[:,y[jj],x[jj]].float(); vn=(~okn)&(wa>0); B0=(wa**2*vn).sum(0).clamp(min=1e-20); fo=(fa*wa**2*vn).sum(0)/B0; so=1/torch.sqrt(B0); Fa=(fa*wa**2*okn).sum(0)/(wa**2*okn).sum(0).clamp(min=1e-20)
-                cols=dict(y=y[jj],x=x[jj],S=S[y,x][jj],cn=cn[jj],mn=mn[jj],ni=ni[jj],nd=nd[jj],z3=z3[jj],cc=cc[jj],hi=hi[jj],hi0=hi0[jj],dy=sd[jj,0],dx=sd[jj,1],fl=flg[jj],n=nk[jj],F=Fa,Ft=Ft[jj],fo=fo,so=so,T=Tp[y,x][jj],Ty=Ty[y,x][jj],p=Pw[kk][jj],q=Qw[kk][jj]); cols={a_:b_.float().cpu().numpy() for a_,b_ in cols.items()}; tt_=t[I]; cols['a']=np.full(len(jj),a); cols['zn']=np.full(len(jj),zn); cols['t0']=np.array([tt_[ep>=p].min() for p in cols['p']]); cols['t1']=np.array([tt_[ep<q].max() for q in cols['q']]); cols['Tb']=s.T[:,y[jj],x[jj]].T.cpu().numpy(); cols['pik']=np.array([float(s.Tr[a_,b_]/s.Tr[max(0,a_-2):a_+3,max(0,b_-2):b_+3].max().clamp(min=1e-3)) for a_,b_ in zip(yn[jj.cpu()],xn[jj.cpu()])]); vi=np.full(len(jj),-1); obr={int(v_):i_ for i_,v_ in enumerate(jj.tolist())}
+                cols=dict(y=y[jj],x=x[jj],S=S[y,x][jj],cn=cn[jj],mn=mn[jj],ni=ni[jj],nd=nd[jj],z3=z3[jj],cc=cc[jj],hi=hi[jj],hi0=hi0[jj],dy=sd[jj,0],dx=sd[jj,1],fl=flg[jj],n=nk[jj],F=Fa,Ft=Ft[jj],fo=fo,so=so,T=Tp[y,x][jj],Ty=Ty[y,x][jj],p=Pw[kk][jj],q=Qw[kk][jj]); cols={a_:b_.float().cpu().numpy() for a_,b_ in cols.items()}; tt_=t[I]; cols['a']=np.full(len(jj),a); cols['zn']=np.full(len(jj),zn); cols['t0']=np.array([tt_[ep>=p].min() for p in cols['p']]); cols['t1']=np.array([tt_[ep<q].max() for q in cols['q']]); cols['Tb']=s.T[:,y[jj],x[jj]].T.cpu().numpy(); cols['pik']=np.array([float(s.Tr[a_,b_]/s.Tr[max(0,a_-2):a_+3,max(0,b_-2):b_+3].max().clamp(min=1e-3)) for a_,b_ in zip(yn[jj.cpu().numpy()],xn[jj.cpu().numpy()])]); vi=np.full(len(jj),-1); obr={int(v_):i_ for i_,v_ in enumerate(jj.tolist())}
                 for j_,e_ in mt:
                     zs=1 if e_.get('am',1.)>0 else -1; g_ok=(e_['v']=='sn' and zn>0 and a>=e_['i']) or (e_['v']=='zv' and e_['kl']=='sezon' and a==e_['i'] and zn==zs) or (e_['v']=='zv' and e_['kl']=='navsegda' and zn==(zs if a>=e_['i'] else -zs))
                     if j_ in obr: vi[obr[j_]]=L.index(e_) if g_ok else -2
@@ -128,6 +128,8 @@ if __name__=='__main__':
         for f in F_:
             v=f"{pv}/{os.path.basename(f)[:-4]}.npz"
             if os.path.exists(v): continue
+            try: os.close(os.open(v+'.zanyato',os.O_CREAT|os.O_EXCL))
+            except FileExistsError: continue
             t0=time.time()
             try: a,b,s=obrabot(f,v,KK); del s; torch.cuda.empty_cache(); print(time.strftime('%H:%M:%S',time.gmtime()),os.path.basename(f),'kand',a,b,round(time.time()-t0),'s',flush=True)
             except Exception as e: print('OSHIBKA',f,repr(e)[:200],flush=True); np.savez(v,osh=repr(e)[:200]); torch.cuda.empty_cache()
