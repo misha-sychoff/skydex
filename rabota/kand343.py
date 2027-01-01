@@ -48,82 +48,86 @@ def navedeniya(kad):
     import re; D={}; o=[]
     for k in kad: m=re.search(r'ps1_\d+_\d+',k.get('reg','')); q=m.group(0) if m else k.get('reg','')[:30]; o.append(D.setdefault(q,len(D)))
     return np.array(o)
-def shtampy(s,f,w,sz,gn,a,zn,y,x,h=10):
-    """kanaly: stopka | ostatok sezona | luchshee navedenie | ostal'nye navedeniya sezona | drugie sezony | chi2 sezona | myagkie flagi"""
-    N=s.N; n=len(y); g=torch.arange(-h,h+1,device=dev); Y=(y[:,None,None]+g[:,None]).clamp(0,s.H-1).expand(-1,2*h+1,2*h+1); X=(x[:,None,None]+g[None,:]).clamp(0,s.W-1).expand(-1,2*h+1,2*h+1); O=torch.zeros(n,7,2*h+1,2*h+1,device=dev); O[:,0]=torch.asinh(s.Tr[Y,X]/s.g.median()*2)/4
-    def st(I):
-        A=torch.zeros(n,2*h+1,2*h+1,device=dev); B=A.clone(); C=A.clone(); K_=A.clone(); M_=A.clone()
-        for i in I:
-            ok=s.ok[i][Y,X]; S=s.S[i][Y,X].float()*s.g[i]; u=torch.where(ok,s.u[i][Y,X].float(),0.); q=torch.where(ok,1/S**2,0.); A+=q*u*S; B+=q; C+=u.clamp(-8,8)**2; K_+=ok; M_+=s.ku.myag[i][Y,X].float()/15
-        return A/torch.sqrt(B.clamp(min=1e-20)),C/K_.clamp(min=1),M_/max(len(I),1)
-    I=np.flatnonzero(sz==a); S,C,M_=st(I); O[:,1]=zn*S/10; O[:,5]=C/4; O[:,6]=M_; G=sorted(set(gn[I])); V=[]
-    for q in G: V.append(zn*st(I[gn[I]==q])[0])
-    V=torch.stack(V); c=V[:,:,h-1:h+2,h-1:h+2].mean((2,3)); k=c.argmax(0); O[:,2]=V[k,torch.arange(n,device=dev)]/10
-    V2=V.clone(); V2[k,torch.arange(n,device=dev)]=0; O[:,3]=V2.sum(0)/np.sqrt(max(len(G)-1,1))/10; J=np.flatnonzero(sz!=a); O[:,4]=zn*st(J)[0]/10 if len(J) else 0.
+def epohi(ti,mx=11):
+    """gruppy nochej vnutri sezona (razryv > 2.5 sut), ne bol'she mx"""
+    g=np.diff(ti); ep=np.r_[0,np.cumsum(g>2.5)]
+    while ep.max()+1>mx: k=np.flatnonzero(np.diff(ep)>0); j=k[np.argmin(g[k])]; ep[j+1:]-=1
+    return ep
+SDV=[(a*.2,b*.2) for a in range(-4,5) for b in range(-4,5)]
+def moffat(fw,n=11,be=3.):
+    """[49.., n, n] tochka na setke sdvigov SDV, usrednennaya po pikselyu (5x5 podpikselej)"""
+    a=fw/2/np.sqrt(2**(1/be)-1); o=5; v=(np.arange(n*o)+.5)/o-n//2-.5; X,Y=np.meshgrid(v,v); q=[]
+    nor=((1+((X)**2+(Y)**2)/a**2)**-be).mean()*n*n
+    for dy,dx in SDV: q.append(((1+((X-dx)**2+(Y-dy)**2)/a**2)**-be).reshape(n,o,n,o).mean((1,3))/nor)
+    return np.array(q,np.float32)
+def shtampy(s,Fm,y,x,zn,okn,gn,h=10):
+    """kanaly: stopka | ostatok v okne | luchshee navedenie | ostal'nye navedeniya okna | vse kadry vne okna | chi2 okna | myagkie flagi.  okn - [kadry, kandidaty] bool"""
+    N=s.N; n=len(y); g=torch.arange(-h,h+1,device=dev); Y=(y[:,None,None]+g[:,None]).clamp(0,s.H-1).expand(-1,2*h+1,2*h+1); X=(x[:,None,None]+g[None,:]).clamp(0,s.W-1).expand(-1,2*h+1,2*h+1); G=sorted(set(gn.tolist())); z=lambda *k:torch.zeros(*k,2*h+1,2*h+1,device=dev); A=z(len(G),n); B=z(len(G),n); A0,B0,C,K_,M_=z(n),z(n),z(n),z(n),z(n)
+    for i in range(N):
+        ok=s.ok[i][Y,X]; S=s.S[i][Y,X].float()*s.g[i]; u=torch.where(ok,s.u[i][Y,X].float(),0.); q=torch.where(ok,1/S**2,0.); v=okn[i][:,None,None].float(); j=G.index(int(gn[i])); A[j]+=v*q*u*S; B[j]+=v*q; A0+=(1-v)*q*u*S; B0+=(1-v)*q; C+=v*u.clamp(-8,8)**2; K_+=v*ok; M_+=v*s.ku.myag[i][Y,X].float()/15
+    O=z(n,7); e=1e-20; z_=zn[:,None,None].float(); O[:,0]=torch.asinh(s.Tr[Y,X]/s.g.median()*2)/4; O[:,1]=z_*A.sum(0)/torch.sqrt(B.sum(0).clamp(min=e))/10; V=z_[None]*A/torch.sqrt(B.clamp(min=e)); c=V[:,:,h-1:h+2,h-1:h+2].mean((2,3)); k=c.argmax(0); I=torch.arange(n,device=dev); O[:,2]=V[k,I]/10; A2=A.sum(0)-A[k,I]; B2=B.sum(0)-B[k,I]; O[:,3]=z_*A2/torch.sqrt(B2.clamp(min=e))/10; O[:,4]=z_*A0/torch.sqrt(B0.clamp(min=e))/10; O[:,5]=C/K_.clamp(min=1)/4; O[:,6]=M_/okn.float().sum(0).clamp(min=1)[:,None,None]
     return O.clamp(-4,6).half().cpu().numpy()
-def obrabot(nm,vyh,KK=12,nvl=30,por=7.):
-    t0=time.time(); ku=FZ.Kub(nm); ku.stopki(); rng=np.random.default_rng(sum(map(ord,nm.split('/')[-1]))); D,L=vlozhit2(ku,rng); del ku; s=SD.Sid(nm,K=KK,dt=200.,vlozh=D); N,H,W=s.N,s.H,s.W; t=s.tt.cpu().numpy(); sz,no=sezony(t); kad=s.ku.kad; gn=navedeniya(kad); f=torch.zeros(N,H,W,dtype=torch.float16,device=dev); w=torch.zeros_like(f)
-    kr=F.max_pool2d
+def nebo(kad,y,x,g=4):
+    x0,y0=kad[0]['crpix']; c=(g+1)/2; xi=-(g*x+c-x0)*.25/3600*np.pi/180; et=(g*y+c-y0)*.25/3600*np.pi/180; D0=np.radians(kad[0]['crval'][1]); rho=np.maximum(np.hypot(xi,et),1e-12); c_=np.arctan(rho); de=np.arcsin(np.cos(c_)*np.sin(D0)+et*np.sin(c_)*np.cos(D0)/rho); ra=kad[0]['crval'][0]+np.degrees(np.arctan2(xi*np.sin(c_),rho*np.cos(D0)*np.cos(c_)-et*np.sin(D0)*np.sin(c_))); return ra%360,np.degrees(de)
+def obrabot(nm,vyh,KK=12,por=7.,vlozh=True,mk=3000):
+    t0=time.time(); rng=np.random.default_rng(sum(map(ord,nm.split('/')[-1]))); D,L={},[]
+    if vlozh: ku=FZ.Kub(nm); ku.stopki(); D,L=vlozhit2(ku,rng); del ku
+    s=SD.Sid(nm,K=KK,dt=200.,vlozh=D); N,H,W=s.N,s.H,s.W; t=s.tt.cpu().numpy(); sz,no=sezony(t); kad=s.ku.kad; gn=navedeniya(kad); f=torch.zeros(N,H,W,dtype=torch.float16,device=dev); w=torch.zeros_like(f); kr=F.max_pool2d; GP=int(s.ku.m.get('g',4)); t1=time.time()
     for i in range(N):
         S=s.S[i].float()*s.g[i]; ok=s.ok[i]; ok2=ok.clone(); ok2[:4]=ok2[-4:]=False; ok2[:,:4]=ok2[:,-4:]=False; a,e=podg(torch.where(ok,s.u[i].float()*S,0.),torch.where(ok,S**2,1e12),ok2,FZ.psf(float(s.ku.see[i]))); fin=torch.isfinite(e); z=(a/e)[fin&(s.Tr<1.5*s.g.median())][::7]; c=max(float(1.4826*z.abs().median()),.9) if len(z)>1000 else 1.; f[i]=torch.where(fin,a,0.).clamp(-6e4,6e4).half(); w[i]=torch.where(fin,1/(e*c),0.).clamp(max=6e4).half()
-    sr=torch.stack([1/torch.sqrt(s.ku.S0[c].median().clamp(min=1e-12)) for c in range(5)]); sn=(s.T/sr[:,None,None]).max(0).values; Tp=kr(sn[None,None],3,1,1)[0,0]; Ty=kr(sn[None,None],15,1,7)[0,0]; C=[]; BF=torch.stack([(s.b==c) for c in range(5)]).float()
-    Tr7=kr(s.Tr.clamp(min=0)[None,None],7,1,3)[0,0]
-    # nadezhnye nochi: predmet viden v neskol'kih kadrah nochi, a ne v odnom (chastica, sled, blik)
+    sr=torch.stack([1/torch.sqrt(s.ku.S0[c].median().clamp(min=1e-12)) for c in range(5)]); sn=(s.T/sr[:,None,None]).max(0).values; Tp=kr(sn[None,None],3,1,1)[0,0]; Ty=kr(sn[None,None],15,1,7)[0,0]; Tr7=kr(s.Tr.clamp(min=0)[None,None],7,1,3)[0,0]; PS=torch.stack([torch.tensor(moffat(float(s.ku.see[i])),device=dev) for i in range(N)]); gr=torch.arange(-5,6,device=dev); VS=[]; SH=[]; LF=[]; LE=[]; nc0=0
     for a in range(sz.max()+1):
         I=np.flatnonzero(sz==a)
         if len(I)<4: continue
-        fi=f[I].float(); w2=w[I].float()**2; n=(w2>0).sum(0); ws=torch.sqrt(w2); zi=fi*ws; A=(zi.clamp(-6,6)*ws).sum(0); B=w2.sum(0); S=torch.where(n>=4,A/torch.sqrt(B.clamp(min=1e-20)),0.); fl=A/B.clamp(min=1e-20); cn={1:torch.zeros(H,W,device=dev),-1:torch.zeros(H,W,device=dev)}; nI=gn[I]
-        mn={1:torch.zeros(H,W,device=dev),-1:torch.zeros(H,W,device=dev)}
-        for q in np.unique(nI):
-            J=np.flatnonzero(nI==q); Aj=(fi[J]*w2[J]); Bj=w2[J]; As,Bs=Aj.sum(0),Bj.sum(0); Sn=As/torch.sqrt(Bs.clamp(min=1e-20))
-            for zn in (1,-1):
-                if len(J)<2: cn[zn]+=(kr((zn*Sn)[None,None],3,1,1)[0,0]>4.5).float(); continue
-                k=(zn*zi[J]).argmax(0,keepdim=True); A1=As-Aj.gather(0,k)[0]; B1=Bs-Bj.gather(0,k)[0]; R=torch.where(B1>0,torch.minimum(zn*Sn,zn*A1/torch.sqrt(B1.clamp(min=1e-20))*1.3),0.); R=(kr(R[None,None],3,1,1)[0,0]>2.8).float(); cn[zn]+=R; mn[zn]+=R
+        I=I[np.argsort(t[I])]; ep=epohi(t[I]); G=ep.max()+1; A=torch.zeros(G+1,H,W,device=dev); B=torch.zeros_like(A); U=torch.zeros_like(A); M=torch.zeros_like(A)
+        for i,e in zip(I,ep): wi=w[i].float(); zi=f[i].float()*wi; A[e+1]+=zi.clamp(-6,6)*wi; U[e+1]+=zi.clamp(-90,90)*wi; B[e+1]+=wi*wi; M[e+1]+=(wi>0).float()
+        A,B,U,M=A.cumsum(0),B.cumsum(0),U.cumsum(0),M.cumsum(0); best={1:torch.full((H,W),-9.,device=dev),-1:torch.full((H,W),-9.,device=dev)}; okno={1:torch.zeros(H,W,dtype=torch.int16,device=dev),-1:torch.zeros(H,W,dtype=torch.int16,device=dev)}; WW=[(p,q) for p in range(G) for q in range(p+1,G+1) if ((ep>=p)&(ep<q)).sum()>=4]
+        for j,(p,q) in enumerate(WW):
+            b=B[q]-B[p]; S=torch.where((M[q]-M[p])>=4,(A[q]-A[p])/torch.sqrt(b.clamp(min=1e-20)),0.)
+            for zn in (1,-1): m_=zn*S>best[zn]; best[zn]=torch.where(m_,zn*S,best[zn]); okno[zn][m_]=j
+        if not WW: continue
+        Pw=torch.tensor([p for p,q in WW],device=dev); Qw=torch.tensor([q for p,q in WW],device=dev); ept=torch.tensor(ep,device=dev); It=torch.tensor(I,device=dev); gI=gn[I]
+        for zn in (1,-1):
+            S=best[zn]; k=okno[zn].long(); gp,gq=Pw[k][None],Qw[k][None]; b=(B.gather(0,gq)-B.gather(0,gp))[0].clamp(min=1e-20); un=zn*(U.gather(0,gq)-U.gather(0,gp))[0]; fl=un/b; S2=S+1e-3*(un/torch.sqrt(b)).clamp(0,2000); m=kr(S2[None,None],5,1,2)[0,0]; q=torch.nonzero((S2==m)&(S>por)&(fl>.04*Tr7)); q=q[(q[:,0]>=12)&(q[:,0]<H-12)&(q[:,1]>=12)&(q[:,1]<W-12)]; q=q[torch.argsort(-S[q[:,0],q[:,1]])][:mk]; nc0+=len(q)
+            for c0 in range(0,len(q),700):
+                y,x=q[c0:c0+700,0],q[c0:c0+700,1]; kk=k[y,x]; ok_=(ept[:,None]>=Pw[kk][None])&(ept[:,None]<Qw[kk][None]); fy=f[It][:,y,x].float(); wy=w[It][:,y,x].float()*ok_; z=zn*fy*wy; cn=torch.zeros(len(y),device=dev); mn=torch.zeros_like(cn); gF=[]; gE=[]; gN=[]
+                for g_ in np.unique(gI):
+                    J=torch.tensor(np.flatnonzero(gI==g_),device=dev); zj,wj=z[J],wy[J]; As=(zj*wj).sum(0); Bs=(wj**2).sum(0); n_=(wj>0).sum(0); Sn=As/torch.sqrt(Bs.clamp(min=1e-20)); kx=zj.argmax(0,keepdim=True); A1=As-(zj*wj).gather(0,kx)[0]; B1=Bs-(wj**2).gather(0,kx)[0]; R=torch.where(n_>=2,torch.minimum(Sn,A1/torch.sqrt(B1.clamp(min=1e-20))*1.3)>2.8,Sn>4.5); cn+=R; mn+=R&(n_>=2); gF.append(torch.where(Bs>0,As/Bs.clamp(min=1e-20),0.)); gE.append(torch.where(Bs>0,1/torch.sqrt(Bs.clamp(min=1e-20)),torch.inf)); gN.append(n_)
+                gF,gE,gN=torch.stack(gF),torch.stack(gE),torch.stack(gN); det=(gF>3*gE); nan=torch.tensor(float('nan'),device=dev); Ft=torch.nanmedian(torch.where(det,gF,nan),0).values.nan_to_num(0.); inf=gE<Ft/3.5; vid=inf&(gF>.3*Ft); ni,nd=inf.sum(0),vid.sum(0); z3=(z>3).sum(0)
+                # forma: sdvig, profil', soglasie kadrov
+                Y=(y[:,None,None]+gr[:,None]).expand(-1,11,11); X=(x[:,None,None]+gr[None,:]).expand(-1,11,11); ii=It[:,None,None,None]; oi=s.ok[ii,Y[None],X[None]]; r=torch.where(oi,s.u[ii,Y[None],X[None]].float(),0.); Sg=s.S[ii,Y[None],X[None]].float()*s.g[It][:,None,None,None]; v=(oi&ok_[:,:,None,None]).float()/Sg**2; st=zn*(r*Sg*v).sum(0)/v.sum(0).clamp(min=1e-20); wf=(wy**2); Pm=torch.einsum('ic,isyx->csyx',wf/wf.sum(0).clamp(min=1e-20),PS[It]); st_=st-torch.median(st.reshape(len(y),-1),1).values[:,None,None]; cs=(st_[:,None]*Pm).sum((2,3))/torch.sqrt((st_**2).sum((1,2))[:,None]*(Pm**2).sum((2,3))).clamp(min=1e-20); cc,js=cs.max(1); sd=torch.tensor(SDV,device=dev)[js]
+                P=PS[It][:,js]; q_=oi.float()/Sg; am=(r*P*q_).sum((2,3))/((P*q_)**2).sum((2,3)).clamp(min=1e-20); mod=am[:,:,None,None]*P*q_; kv=(wy>0); h=lambda a:torch.nanmedian(torch.where(kv,a[...,2:9,2:9].mean((2,3)),nan),0).values; hi=h((r-mod)**2/(1+(.15*mod)**2)); hi0=h(r**2); flg=(s.ku.myag[ii,Y[None][...,4:7,4:7],X[None][...,4:7,4:7]].float().mean((2,3))/15*kv).sum(0)/kv.sum(0).clamp(min=1); nk=kv.sum(0)
+                blz=torch.zeros(len(y),dtype=torch.bool,device=dev); yn,xn=y.cpu().numpy(),x.cpu().numpy(); mt=[]
+                for e_ in L:
+                    d_=np.hypot(yn-e_['y'],xn-e_['x']); j_=np.flatnonzero(d_<2.6)
+                    for jj in j_: e_.setdefault('pr',[]).append((a,zn,int(yn[jj]),int(xn[jj]),[round(float(v_[jj]),2) for v_ in (S[y,x],cn,mn,cc,hi,hi0,sd[:,0],sd[:,1],flg,nk,z3)])); mt+=[(int(jj),e_)]
+                kp=(mn>=1)&(z3>=2)&(cc>.45)&(hi<2.6)&(flg<.5)&(nk>=4); jj=torch.nonzero(kp)[:,0]
+                if not len(jj): continue
+                okn=torch.zeros(N,len(jj),dtype=torch.bool,device=dev); okn[It]=ok_[:,jj]; SH.append(shtampy(s,None,y[jj],x[jj],torch.full((len(jj),),zn,device=dev),okn,gn)); LF.append(f[:,y[jj],x[jj]].T.cpu().numpy()); LE.append(w[:,y[jj],x[jj]].T.cpu().numpy()); fa,wa=f[:,y[jj],x[jj]].float(),w[:,y[jj],x[jj]].float(); vn=(~okn)&(wa>0); B0=(wa**2*vn).sum(0).clamp(min=1e-20); fo=(fa*wa**2*vn).sum(0)/B0; so=1/torch.sqrt(B0); Fa=(fa*wa**2*okn).sum(0)/(wa**2*okn).sum(0).clamp(min=1e-20)
+                cols=dict(y=y[jj],x=x[jj],S=S[y,x][jj],cn=cn[jj],mn=mn[jj],ni=ni[jj],nd=nd[jj],z3=z3[jj],cc=cc[jj],hi=hi[jj],hi0=hi0[jj],dy=sd[jj,0],dx=sd[jj,1],fl=flg[jj],n=nk[jj],F=Fa,Ft=Ft[jj],fo=fo,so=so,T=Tp[y,x][jj],Ty=Ty[y,x][jj],p=Pw[kk][jj],q=Qw[kk][jj]); cols={a_:b_.float().cpu().numpy() for a_,b_ in cols.items()}; tt_=t[I]; cols['a']=np.full(len(jj),a); cols['zn']=np.full(len(jj),zn); cols['t0']=np.array([tt_[ep>=p].min() for p in cols['p']]); cols['t1']=np.array([tt_[ep<q].max() for q in cols['q']]); cols['Tb']=s.T[:,y[jj],x[jj]].T.cpu().numpy(); cols['pik']=np.array([float(s.Tr[a_,b_]/s.Tr[max(0,a_-2):a_+3,max(0,b_-2):b_+3].max().clamp(min=1e-3)) for a_,b_ in zip(yn[jj.cpu()],xn[jj.cpu()])]); vi=np.full(len(jj),-1); obr={int(v_):i_ for i_,v_ in enumerate(jj.tolist())}
+                for j_,e_ in mt:
+                    g_ok=(e_['v']=='sn' and zn>0 and a>=e_['i']) or (e_['v']=='zv' and zn==(1 if e_['am']>0 else -1) and (a==e_['i'] or (e_['kl']=='navsegda' and a>=e_['i']))); 
+                    if j_ in obr: vi[obr[j_]]=L.index(e_) if g_ok else -2
+                cols['vl']=vi; VS.append(cols)
         for e in L:
             if not (e['i']==a or (e['v']=='zv' and e['kl']=='navsegda' and a>=e['i'])): continue
-            yy,xx=int(round(e['y'])),int(round(e['x'])); ist=np.array([sum(float(p.sum()) for y0,x0,p in D[int(i)] if y0<=yy<y0+13 and x0<=xx<x0+13 and abs(y0+6-e['y'])<1.1 and abs(x0+6-e['x'])<1.1) for i in I]); wi=w[I][:,yy,xx].float().cpu().numpy(); zi_=ist*wi; zn=1 if e['v']=='sn' or e['am']>0 else -1; po={}
-            for q_,z_ in zip(nI,zi_): po[int(q_)]=po.get(int(q_),0)+z_**2
-            b_=S[yy-2:yy+3,xx-2:xx+3]*zn; e.setdefault('dg',[]).append((a,round(float(np.sqrt((zi_**2).sum())),1),int((np.abs(zi_)>2).sum()),sum(v>20 for v in po.values()),len(set(nI.tolist())),round(float(b_.max()),1),int(cn[zn][yy-1:yy+2,xx-1:xx+2].max()),int(mn[zn][yy-1:yy+2,xx-1:xx+2].max()),round(float((fl*zn)[yy-1:yy+2,xx-1:xx+2].max()),2),round(float(Tr7[yy,xx]),2)))
-        for zn in (1,-1):
-            m=kr((zn*S)[None,None],5,1,2)[0,0]; q=torch.nonzero((zn*S==m)&(zn*S>por)&(cn[zn]>=2)&(mn[zn]>=1)&(fl.abs()>.04*Tr7)); q=q[torch.argsort(-(zn*S)[q[:,0],q[:,1]])][:250]
-            for y,x in q.tolist(): C.append((a,zn,y,x,float(S[y,x]),int(cn[zn][y,x])))
-    # proverka srazu vseh: forma tochki, soglasie kadrov
-    o=[]; gr=torch.arange(-5,6,device=dev); ost=[]; SH=[]
-    for a in range(sz.max()+1):
-        for zn in (1,-1):
-            Q=[c for c in C if c[0]==a and c[1]==zn and 12<=c[2]<H-12 and 12<=c[3]<W-12]
-            if not Q: continue
-            I=torch.tensor(np.flatnonzero(sz==a),device=dev); y=torch.tensor([c[2] for c in Q],device=dev); x=torch.tensor([c[3] for c in Q],device=dev); Y=(y[:,None,None]+gr[:,None]).expand(-1,11,11); X=(x[:,None,None]+gr[None,:]).expand(-1,11,11); ii=I[:,None,None,None]
-            r=torch.where(s.ok[ii,Y[None],X[None]],s.u[ii,Y[None],X[None]].float(),0.); Sg=s.S[ii,Y[None],X[None]].float()*s.g[I][:,None,None,None]; P=torch.stack([torch.tensor(FZ.psf(float(s.ku.see[i]),11),dtype=torch.float32,device=dev) for i in I.tolist()])[:,None]; am=f[I][:,y,x].float(); wy=w[I][:,y,x].float(); k=(wy>0).float(); nk=k.sum(0).clamp(min=1)
-            mod=am[:,:,None,None]*P/Sg; h1=((r-mod)**2)[...,2:9,2:9].mean((2,3)); h0=(r**2)[...,2:9,2:9].mean((2,3)); nan=torch.tensor(float('nan'),device=dev); hi=torch.nanmedian(torch.where(k>0,h1,nan),0).values; hi0=torch.nanmedian(torch.where(k>0,h0,nan),0).values
-            wt=k[:,:,None,None]/Sg**2; st=(r*Sg*wt).sum(0)/wt.sum(0).clamp(min=1e-20); ps=(am[:,:,None,None]*P*wt).sum(0)/wt.sum(0).clamp(min=1e-20); cc=(st*ps).sum((1,2))/torch.sqrt((st**2).sum((1,2))*(ps**2).sum((1,2))).clamp(min=1e-20); g=(zn*st).clamp(min=0)[:,2:9,2:9]; q=torch.arange(-3,4,device=dev).float(); sg=g.sum((1,2)).clamp(min=1e-9); dy=(g*q[None,:,None]).sum((1,2))/sg; dx=(g*q[None,None,:]).sum((1,2))/sg; fl=(s.ku.myag[ii,Y[None][...,4:7,4:7],X[None][...,4:7,4:7]].float().mean((2,3))/15*k).sum(0)/nk; n=k.sum(0)
-            for e in L:
-                for j_,c_ in enumerate(Q):
-                    if abs(c_[2]-e['y'])<2.5 and abs(c_[3]-e['x'])<2.5: e.setdefault('pr',[]).append((a,zn,c_[2],c_[3],[round(float(v),2) for v in (cc[j_],hi[j_],hi0[j_],dy[j_],dx[j_],fl[j_],n[j_])]))
-            kp=(cc>.5)&(hi<2.3)&(torch.hypot(dy,dx)<1.)&(fl<.4)&(n>=4); M=torch.stack([cc,hi,hi0,dy,dx,fl,n],1).cpu().numpy()
-            jj=torch.nonzero(kp)[:,0]
-            if len(jj): SH.append(shtampy(s,f,w,sz,gn,a,zn,y[jj],x[jj])); ost+=[(Q[j],M[j]) for j in jj.tolist()]
-    for (a,zn,y,x,S,cnn),(cc,hi,hi0,dy,dx,V,nj) in ost:
-        fy=f[:,y,x].float().cpu().numpy(); wy=w[:,y,x].float().cpu().numpy(); z=fy*wy; k=wy>0; J=[i for i in np.flatnonzero(sz==a) if k[i]]; nochi={}
-        for i in J: nochi.setdefault(int(gn[i]),[]).append(i)
-        zn_n=[float((fy[q]*wy[q]**2).sum()/np.sqrt((wy[q]**2).sum())*zn) for q in nochi.values()]; oth=[i for i in range(N) if k[i] and sz[i]!=a]; fo=(fy[oth]*wy[oth]**2).sum()/max((wy[oth]**2).sum(),1e-20) if oth else 0.; so=1/np.sqrt(max((wy[oth]**2).sum(),1e-20)) if oth else 9.; vl=[e for e in L if abs(e['y']-y)<2.5 and abs(e['x']-x)<2.5]; cv={}
-        for i in J: q=cv.setdefault(kad[i]['f'],[0.,0.]); q[0]+=fy[i]*wy[i]**2; q[1]+=wy[i]**2
-        gf=[]; 
-        for q in nochi.values(): B_=(wy[q]**2).sum(); gf.append((float((fy[q]*wy[q]**2).sum()/B_)*zn,float(B_**-.5),len(q)))
-        det=[v for v,e_,m_ in gf if v>3*e_ and v>0]; Ft=float(np.median(det)) if det else 0.; inf=[(v,e_) for v,e_,m_ in gf if e_<Ft/3.5]; dol=sum(v>.3*Ft for v,e_ in inf)/max(len(inf),1); nd=sum(v>.3*Ft for v,e_ in inf)
-        x0,y0=kad[0]['crpix']; xi=-(4*x+2.5-x0)*.25/3600*np.pi/180; et=(4*y+2.5-y0)*.25/3600*np.pi/180; D0=np.radians(kad[0]['crval'][1]); rho=max(np.hypot(xi,et),1e-12); c_=np.arctan(rho); de_=np.arcsin(np.cos(c_)*np.sin(D0)+et*np.sin(c_)*np.cos(D0)/rho); ra_=kad[0]['crval'][0]+np.degrees(np.arctan2(xi*np.sin(c_),rho*np.cos(D0)*np.cos(c_)-et*np.sin(D0)*np.sin(c_)))
-        o.append(dict(ra=round(float(ra_%360),6),de=round(float(np.degrees(de_)),6),dol=round(float(dol),2),nd=int(nd),ni=len(inf),F=round(Ft,2),a=a,zn=zn,cn=cnn,y=y,x=x,S=round(S,1),n=len(J),nn=len(nochi),n3=int((zn*z[J]>2).sum()),no3=int(sum(v>3 for v in zn_n)),hi=round(float(hi),2),hi0=round(float(hi0),2),cc=round(float(cc),3),dy=round(float(dy),2),dx=round(float(dx),2),fl=round(float(V),2),pik=round(float(s.Tr[y,x]/s.Tr[max(0,y-2):y+3,max(0,x-2):x+3].max().clamp(min=1e-3)),2),T=round(float(Tp[y,x]),1),Ty=round(float(Ty[y,x]),1),fo=round(float(fo),3),so=round(float(so),3),cv={b:(round(float(q[0]/q[1]),3),round(float(q[1]**-.5),3)) for b,q in cv.items()},Tb=[round(float(v),2) for v in s.T[:,y,x]],t=(round(float(t[J].min()),2),round(float(t[J].max()),2)),vl=(round(vl[0]['mag'],2),vl[0]['kl'],vl[0]['i']==a,vl[0]['v'],vl[0].get('am',1.)) if vl else None,lc=[(round(float(t[i]),3),kad[i]['f'],round(float(fy[i]),2),round(float(1/wy[i]),2),int(gn[i])) for i in range(N) if k[i]]))
-    nl=[(round(e['mag'],2),e['kl'],e['i'],round(e['y'],1),round(e['x'],1),any(q['vl'] and abs(q['y']-e['y'])<2.5 and abs(q['x']-e['x'])<2.5 for q in o),e['v'],e.get('am',1.),e.get('dg'),e.get('pr')) for e in L]; sh=[int((sz==a).sum()) for a in range(sz.max()+1)]
-    json.dump(dict(nm=nm.split('/')[-1],y=s.ku.m['y'],wcs=(kad[0]['crval'],kad[0]['crpix'],kad[0]['n']),N=N,K=s.K,sez=[(round(float(t[sz==a].min()),1),round(float(t[sz==a].max()),1),sh[a]) for a in range(sz.max()+1)],C=o,L=nl,sek=round(time.time()-t0,1)),open(vyh+'.ch','w'),default=float); os.replace(vyh+'.ch',vyh); np.savez_compressed(vyh.replace('.json','_sh.npz'),S=np.concatenate(SH) if SH else np.zeros((0,7,21,21),np.float16)); return len(C),len(o),s
+            yy,xx=int(round(e['y'])),int(round(e['x'])); ist=np.array([sum(float(p.sum()) for y0,x0,p in D[int(i)] if y0<=yy<y0+13 and x0<=xx<x0+13 and abs(y0+6-e['y'])<1.1 and abs(x0+6-e['x'])<1.1) for i in I]); wi=w[It][:,yy,xx].float().cpu().numpy(); zi_=ist*wi; po={}
+            for q_,z_ in zip(gI,zi_): po[int(q_)]=po.get(int(q_),0)+z_**2
+            e.setdefault('dg',[]).append((a,round(float(np.sqrt((zi_**2).sum())),1),int((np.abs(zi_)>3).sum()),sum(v>20 for v in po.values()),len(set(gI.tolist()))))
+    V={k:np.concatenate([c[k] for c in VS]) for k in VS[0]} if VS else {}
+    if VS: V['ra'],V['de']=nebo(kad,V['y'],V['x'],GP)
+    nash=set(int(v) for v in V.get('vl',[]) if v>=0); Lo=[dict(v=e['v'],kl=e['kl'],mag=round(e['mag'],2),am=e.get('am',1.),i=e['i'],y=round(e['y'],1),x=round(e['x'],1),nash=j in nash,dg=e.get('dg'),pr=e.get('pr')) for j,e in enumerate(L)]
+    meta=dict(nm=nm.split('/')[-1],y=s.ku.m['y'],N=N,K=s.K,g=GP,nc0=nc0,kad=[(round(float(k['mjd']),4),k['f'],int(g_),round(float(k['see']),2)) for k,g_ in zip(kad,gn)],sez=[(round(float(t[sz==a].min()),1),round(float(t[sz==a].max()),1),int((sz==a).sum())) for a in range(sz.max()+1)],L=Lo,sek=(round(t1-t0,1),round(time.time()-t0,1)))
+    np.savez_compressed(vyh+'.ch.npz',meta=json.dumps(meta,default=float),S=np.concatenate(SH) if SH else np.zeros((0,7,21,21),np.float16),LF=np.concatenate(LF) if LF else np.zeros((0,N)),LE=np.concatenate(LE) if LE else np.zeros((0,N)),**{'v_'+k:v for k,v in V.items()}); os.replace(vyh+'.ch.npz',vyh); return nc0,len(V.get('y',[])),s
 if __name__=='__main__':
     pk,pv=sys.argv[1:3]; KK=int(sys.argv[3]) if len(sys.argv)>3 else 12; os.makedirs(pv,exist_ok=True); pust=0
     while pust<60:
-        F_=[f for p in pk.split(',') for f in sorted(glob.glob(p+'/*.npz'),key=os.path.getmtime) if not os.path.exists(f"{pv}/{os.path.basename(f)[:-4]}.json")]
+        F_=[f for p in pk.split(',') for f in sorted(glob.glob(p+'/*.npz'),key=os.path.getmtime) if not os.path.exists(f"{pv}/{os.path.basename(f)[:-4]}.npz")]
         if not F_: pust+=1; time.sleep(20); continue
         pust=0
         for f in F_:
-            v=f"{pv}/{os.path.basename(f)[:-4]}.json"
+            v=f"{pv}/{os.path.basename(f)[:-4]}.npz"
             if os.path.exists(v): continue
             t0=time.time()
             try: a,b,s=obrabot(f,v,KK); del s; torch.cuda.empty_cache(); print(time.strftime('%H:%M:%S',time.gmtime()),os.path.basename(f),'kand',a,b,round(time.time()-t0),'s',flush=True)
-            except Exception as e: print('OSHIBKA',f,repr(e)[:200],flush=True); json.dump(dict(osh=repr(e)[:200]),open(v,'w')); torch.cuda.empty_cache()
+            except Exception as e: print('OSHIBKA',f,repr(e)[:200],flush=True); np.savez(v,osh=repr(e)[:200]); torch.cuda.empty_cache()
