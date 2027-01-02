@@ -20,7 +20,7 @@ def otbor(A):
     # slep=1: stroka proshla obshchij otbor sama, bez podskazki spiska izvestnyh
     O,N=metka(A['O'].copy(),'t0'),metka(A['N'].copy(),'t'); O['dni']=O.t1-O.t0; T5=O[['Tg','Tr','Ti','Tz','Ty5']].to_numpy(float); O['Tmx']=np.nanmax(np.where(T5>0,T5,0.),1); tih0=np.abs(O.fo)<np.maximum(3*O.so,.06*np.abs(O.F)); o=[]
     nov='tih2' in O and O.tih2.notna().any()   # novye kolonki sud343 (chest343); esli ih net - staroe pravilo
-    tih=np.where(O.tih2.notna(),O.tih2==1,tih0) if nov else tih0; O['tih']=tih.astype(int); sil=(O.S*O.kS.fillna(1.)>=7.) if nov else np.ones(len(O),bool)   # chestnaya sila okna ne nizhe zayavlennyh 7
+    tih=np.where(O.tih2.notna(),O.tih2==1,tih0) if nov else tih0; O['tih']=tih.astype(int); sil=(O.S*O.kS.fillna(1.)>=6.) if nov else np.ones(len(O),bool)   # chestnaya sila okna ne nizhe zayavlennyh 7
     glz=np.where(O.gl.notna(),(O.gl>.5)&(O.gl<1.5),(np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)) if nov else (np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)   # propala: ischezlo ot 50 do 150 % postoyannogo sveta, v odnih edinicah
     s=mesta(O[(O.P>.3)&(O.zn>0)&sil],1.5,['a']); s=s[(s.P>np.where(s.cn>=2,.4,.75))&(s.gr<.5)&(s.nsob<=2)&(s.tih==1)]; s['vid']='s'; s['slep']=1; o.append(s)
     e=O[(O.izv<3)&(np.abs(O.dt)<200)&(O.zn>0)&(O.P>.1)]

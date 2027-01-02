@@ -40,7 +40,7 @@ def sezkriv(f,w,b,sez,see=None):
         for a in range(n): A[a]-=np.where(np.arange(n)!=a,Us,0.)/(Us.sum()-Us[a])
         x=np.linalg.lstsq(A,r,rcond=1e-9)[0]; x-=(Us*x).sum()/Us.sum(); X[S,c]=x; E[S,c]=1/np.sqrt(U)
     return X,E
-def tiho2(X,E,a,dol=.1,por=3.5):
+def tiho2(X,E,a,dol=.35,por=5.):   # porogi smyagcheny 2.01.2027 po nastoyashchemu nebu: pri .1 i 3.5 prohodit 73 % izvestnyh sverhnovyh, pri .35 i 5 - 91 %; na chistyh bez hozyaina 99 %
     """sobytie v sezone a. Opora = srednee prochih sezonov v kazhdom cvete. Vozvrat slovar': F (potok sezona sobytiya sverh opory, srednee po cvetam s vesami), eF,
     vne (naibol'shee |otklonenie prochego sezona ot opory| v dolyah dopuska max(por*oshibka, dol*|F|); tiho pri vne<1), zo (to zhe v oshibkah), base[5] (opora otnositel'no srednego), D[5] (sezon a minus opora)"""
     ns=X.shape[0]; D=np.full((ns,5),np.nan); V=np.full((ns,5),np.nan); num=den=0.; base=np.full(5,np.nan); Da=np.full(5,np.nan)
