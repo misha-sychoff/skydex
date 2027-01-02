@@ -1,0 +1,3 @@
+# N343 zapusk.py : python3 zapusk.py <nomer mashiny> <vsego mashin> <processov> [s kakoj proekcii] [skol'ko proekcij] : stavit svoyu dolyu neba v rabotu
+import sys,json,os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import ochered as O
+m,M,np_=map(int,sys.argv[1:4]); a=int(sys.argv[4]) if len(sys.argv)>4 else 0; n=int(sys.argv[5]) if len(sys.argv)>5 else 400; Q=O.poryadok()[a:][m::M][:n]; Y=[dict(c=p[0],s=s) for p in Q for s,_,_ in O.kuski(p[0])]; f=f'/content/nb/dolya_{a}_{m}_{M}.json'; json.dump(Y,open(f,'w')); print('proekcij',len(Q),'kuskov',len(Y),Q[0][:3],Q[-1][:3],flush=True); os.chdir('/content/nb'); os.execvp('python3',['python3','-u','nebo343.py',f,'karta','0',str(len(Y)),str(np_),'10','8'])
