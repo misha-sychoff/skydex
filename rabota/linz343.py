@@ -1,3 +1,4 @@
+# PRAVKA Fable 2.01.2027: vezde vl==-1 vmesto vl<0 (teni podsadok vl==-2 v kazhdom desyatom kuske schitalis' nastoyashchimi sobytiyami); edinicy potoka ispravleny v nevozm343.Kusok.
 # N343 linz343.py : zvezda ravno yarche vo vseh cvetah odin raz za pyat' let (gravitacionnaya linza). python3 linz343.py karta sud linz.pkl <processov>
 import os
 for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS'): os.environ.setdefault(k,'1')
@@ -8,7 +9,7 @@ def odin(a):
         s=NV.Kusok(f); d=SU.chit(o)
         if d is None or not s.n or len(d['X'])!=s.n: return []
         P=M.predict_proba(d['X'])[:,1]; V=s.V; R=[]
-        for i in np.flatnonzero((P>.3)&(V['vl']<0)&(d['V']['gr']<.5)&(V['zn']>0)):
+        for i in np.flatnonzero((P>.3)&(V['vl']==-1)&(d['V']['gr']<.5)&(V['zn']>0)):
             F,E=s.cveta(i); Tb=V['Tb'][i].astype(float); k=np.isfinite(F)&(Tb>5)&(E<.3*np.maximum(F,1e-9))
             if k.sum()<2: continue
             g=F[k]/Tb[k]; e=E[k]/Tb[k]; m=(g/e**2).sum()/(1/e**2).sum()

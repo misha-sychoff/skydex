@@ -1,3 +1,4 @@
+# PRAVKA Fable 2.01.2027: vezde vl==-1 vmesto vl<0 (teni podsadok vl==-2 v kazhdom desyatom kuske schitalis' nastoyashchimi sobytiyami); edinicy potoka ispravleny v nevozm343.Kusok.
 
 # N343 nev343.py : poisk nevozmozhnogo po gotovym kuskam karty. python3 nev343.py karta sud nev <processov>
 # 1 pereezd (zvezda pogasla zdes' i v tot zhe srok zazhglas' ryadom temi zhe cvetami), 2 rovnyj proval vo vseh cvetah, 3 grebenka, 4 obryv, 5 dve dalekie zvezdy menyayutsya odinakovo, 6 vspyshki cherez ravnye promezhutki
@@ -16,18 +17,18 @@ def odin(a):
     try:
         s=NV.Kusok(f); d=SU.chit(o)
         if d is None or not s.n or len(d['X'])!=s.n: return None
-        P=M.predict_proba(d['X'])[:,1]; gr=d['V']['gr']; nok=d['V']['nok']; V=s.V; ok=(P>.5)&(V['vl']<0)&(gr<.5); R=dict(c=c,N=s.m['N'],n=int(ok.sum()),p1=[],p0=[],prov=[],greb=[],obr=[],hor=[])
+        P=M.predict_proba(d['X'])[:,1]; gr=d['V']['gr']; nok=d['V']['nok']; V=s.V; ok=(P>.5)&(V['vl']==-1)&(gr<.5); R=dict(c=c,N=s.m['N'],n=int(ok.sum()),p1=[],p0=[],prov=[],greb=[],obr=[],hor=[])
         R['p1']=NV.pereezd(s,ok); 
         for sm in (37.,-41.,71.,-83.): R['p0']+=[(sm,)+tuple([len(NV.pereezd(s,ok,smesh=sm))])]
-        for i in np.flatnonzero((P>.6)&(V['vl']<0)&(gr<.5)&(V['zn']<0)&(nok<=6)):
+        for i in np.flatnonzero((P>.6)&(V['vl']==-1)&(gr<.5)&(V['zn']<0)&(nok<=6)):
             q=NV.proval(s,i)
             if q and q['npol']>=2 and q['gl']>.25: R['prov'].append(dict(i=int(i),P=float(P[i]),ra=float(V['ra'][i]),de=float(V['de'][i]),S=float(V['S'][i]),t0=float(V['t0'][i]),t1=float(V['t1'][i]),Tb=V['Tb'][i].astype(float).round(1).tolist(),vmx=float(d['V'].get('fo',np.zeros(s.n))[i]),**q))
-        for i in np.flatnonzero((P>.8)&(V['vl']<0)&(gr<.5)&(V['zn']>0)):
+        for i in np.flatnonzero((P>.8)&(V['vl']==-1)&(gr<.5)&(V['zn']>0)):
             q=NV.grebenka(s,i)
             if q and q['z']>4: R['greb'].append(dict(i=int(i),P=float(P[i]),ra=float(V['ra'][i]),de=float(V['de'][i]),S=float(V['S'][i]),**q))
             q=NV.obryv(s,i)
             if q and q['rost']/max(q['obr'],.5)>=4: R['obr'].append(dict(i=int(i),P=float(P[i]),ra=float(V['ra'][i]),de=float(V['de'][i]),S=float(V['S'][i]),**q))
-        idx=np.flatnonzero((P>.3)&(V['vl']<0)&(gr<.5))
+        idx=np.flatnonzero((P>.3)&(V['vl']==-1)&(gr<.5))
         if 2<=len(idx)<400: R['hor']=[h+(float(V['ra'][h[0]]),float(V['de'][h[0]]),float(V['ra'][h[1]]),float(V['de'][h[1]])) for h in NV.hory(s,idx,rmin=40) if h[2]>.75]
         return R
     except Exception as e: return dict(c=c,osh=repr(e)[:200])

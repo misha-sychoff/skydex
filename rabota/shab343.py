@@ -1,3 +1,4 @@
+# PRAVKA Fable 2.01.2027: posle konca modeli sncosmo (u salt3 eto +50 sut pokoya) potok bol'she ne zamorazhivaetsya do +260 sut, a padaet (funkciya hvost). Edinicy i mnozhiteli (1+z) provereny, oshibok net.
 
 # N343 shab343.py : setka obrazcov krivyh bleska v polosah Pan-STARRS (mkYan): tipy sverhnovyh iz sncosmo i prostye modeli ostal'nogo. python3 shab343.py -> shab.npz
 import os
@@ -10,6 +11,16 @@ L=[('salt3',dict(x1=x,c=q),f'Ia x{x} c{q}',-19.35,.35) for x,q in ((-2.,0.),(-1.
 for n,t,M,s in (('1999em','II',-16.9,1.),('2004et','II',-17.,1.),('2013ej','II',-17.3,1.),('2012aw','II',-17.,1.),('2009ib','II',-16.3,1.),('2013fs','II',-17.5,1.),('2013by','II',-18.,1.),('2016bkv','II',-15.5,1.),('2005gi','',0,0),('1987a','II-87A',-16.,1.),('1993j','IIb',-17.4,.9),('2011dh','IIb',-17.2,.9),('2008ax','IIb',-17.3,.9),('2011fu','IIb',-17.8,.9),('2013df','IIb',-17.1,.9),('2009jf','Ib',-17.8,.9),('iptf13bvn','Ib',-17.1,.9),('2005hg','Ib',-17.9,.9),('1994i','Ic',-17.5,.9),('2007gr','Ic',-17.3,.9),('2011bm','Ic',-18.3,.9),('2004aw','Ic',-17.9,.9),('1998bw','Ic-BL',-18.9,.8),('2006aj','Ic-BL',-18.6,.8),('2009bb','Ic-BL',-18.5,.8),('2002ap','Ic-BL',-17.4,.8),('2009ip','IIn',-18.,1.3),('2011ht','IIn',-17.2,1.3),('2006aa','IIn',-18.2,1.3),('2010al','IIn',-19.,1.3),('2007pk','IIn',-18.5,1.3)):
     if t: L.append((f'v19-{n}-corr',{},f'{t} {n}',M,s))
 L.append(('nugent-sn2n',{},'IIn nugent',-18.8,1.3))
+def hvost(y,t_pok,p1,spad=.0098):
+    """y[faza,5] - potoki, t_pok - faza v sisteme pokoya, p1 - konec modeli. Posle konca modeli blesk padaet (po umolchaniyu 0.0098 zv.vel. v sutki pokoya, raspad kobal'ta; esli poslednie 10 sutok modeli padayut bystree - s ih skorost'yu, no ne bystree 0.1), a ne stoit na meste"""
+    k=t_pok<=p1; pz=t_pok>p1
+    if not k.any() or not pz.any(): return y
+    i1=np.flatnonzero(k)[-1]; i0=np.flatnonzero(k&(t_pok>=t_pok[i1]-10.))[0]; y=y.copy()
+    for b in range(y.shape[1]):
+        f1,f0=y[i1,b],y[i0,b]; s=spad
+        if f1>0 and f0>f1 and t_pok[i1]>t_pok[i0]: s=float(np.clip(2.5*np.log10(f0/f1)/(t_pok[i1]-t_pok[i0]),spad,.1))
+        y[pz,b]=max(f1,0.)*10**(-.4*s*(t_pok[pz]-t_pok[i1]))
+    return y
 def obr(src,par,M0):
     """potoki F[z,faza,polosa]; absolyutnyj blesk v polose r pokoya = M0 v maksimume"""
     m=sncosmo.Model(source=src); m.set(**par); m.set(z=0.,t0=0.); p0,p1=m.source.minphase(),m.source.maxphase(); ph=np.arange(max(p0,-30),min(p1,80),1.); f=m.bandflux('ps1::r',ph,zp=25.,zpsys='ab'); tm=ph[np.argmax(f)]; A=10**(-.4*(M0-23.9))/(f.max()*10**(-.4*(25-23.9))); O=np.zeros((len(Z),len(PH),5),np.float32)
@@ -18,7 +29,7 @@ def obr(src,par,M0):
         for b in range(5):
             try: y=m.bandflux(B[b],t[k],zp=23.9,zpsys='ab'); O[i,k,b]=np.nan_to_num(y)
             except Exception: O[i,:,b]=np.nan
-        O[i,t/(1+z)>p1]=O[i,np.flatnonzero(k)[-1]] if k.any() else 0
+        O[i]=hvost(O[i],t/(1+z),p1)   # PRAVKA: bylo 'posle konca modeli potok postoyanen do +260 sut'
         O[i]*=A*(1e-5/dl(z))**2   # mnozhitel' 1/(1+z) v f_lambda sncosmo stavit sam
     return O
 def cher(T,lam): x=1.4388e8/(lam*np.maximum(T,300.)); return 1/(lam**3*(np.expm1(np.minimum(x,600))))   # f_nu chernogo tela (otn.)

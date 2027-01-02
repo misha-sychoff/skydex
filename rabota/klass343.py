@@ -1,3 +1,4 @@
+# PRAVKA Fable 2.01.2027: (1) 'mezhdu' schitaetsya tol'ko vnutri odnogo cveta (staryj schet ostavlen v kolonke mezhdu_c dlya spravki); (2) 'raz' tol'ko po nocham samogo sobytiya; (3) ekzamen: kolonka naj_slep - najdeno obshchim otborom bez podskazki spiska izvestnyh (nuzhna kolonka slep iz pravlenogo konv343).
 # N343 klass343.py : razbor tablicy konvejera: klass kazhdoj vspyshki, kachestvo, ekzamen na izvestnyh. import klass343 as KL; W=KL.tablica('konv/tab.pkl')
 import pickle,json,os,numpy as np,pandas as pd,lzma,struct
 POL='grizy'
@@ -13,18 +14,23 @@ def noch_bin(kr,zn=1,t0=None,t1=None):
         for q in range(gr[-1]+1): i=j[gr==q]; W=(w[i]**2).sum(); o.append((float((t[i]*w[i]**2).sum()/W),c,float((f[i]*w[i]**2).sum()/W),float(1/np.sqrt(W)),len(i),int(g[i[0]])))
     return sorted(o)
 def mag(F): return 23.9-2.5*np.log10(np.maximum(F,1e-3))
-def kachestvo(kr,zn,L,F):
+def kachestvo(kr,zn,L,F,t0=None,t1=None):
     """raz - otnositel'nyj razbros kadrov odnoj nochi i cveta; mezhdu - pusto v srok mezhdu dvumya yarkimi nochami (ne dalee 6 sut ot obeih); obr - yarko, a cherez <=6 sut pusto, hotya vspyshka dlilas' >=10 sut"""
-    t,b,g,f,w=kr[:5]; f=np.nan_to_num(np.asarray(f,float))*zn; w=np.nan_to_num(np.asarray(w,float)); n=np.floor(t-.1); raz=0.
-    for u in set(zip(n[w>0],b[w>0])):
-        j=(n==u[0])&(b==u[1])&(w>0); 
+    t,b,g,f,w=kr[:5]; f=np.nan_to_num(np.asarray(f,float))*zn; w=np.nan_to_num(np.asarray(w,float)); n=np.floor(t-.1); raz=0.; vo=(w>0) if t0 is None else (w>0)&(t>=t0-1.)&(t<=t1+1.)   # tol'ko nochi samogo sobytiya: yarkij musor v drugom godu ne dolzhen portit' ocenku
+    for u in set(zip(n[vo],b[vo])):
+        j=(n==u[0])&(b==u[1])&vo; 
         if j.sum()<2 or (f[j]*w[j]).max()<8: continue
         m=f[j].mean(); s=max(np.sqrt(max(((f[j]-m)**2).mean()-(1/w[j]**2).mean(),0)),0.); raz=max(raz,s/max(m,1e-6))
-    Y=[x for x in L if x[2]>8*x[3] and x[2]>.3*F]; P=[x for x in L if x[2]+2*x[3]<.25*F and x[3]<.1*F]; mz=0; ob=0.
+    Y=[x for x in L if x[2]>8*x[3] and x[2]>.3*F]; P=[x for x in L if x[2]+2*x[3]<.25*F and x[3]<.1*F]; mz=0; mzc=0; ob=0.
     for p in P:
-        d=[y[0]-p[0] for y in Y]; do=[-x for x in d if x<=0 and x>-6]; po=[x for x in d if x>0 and x<6]; mz+=bool(do) and bool(po)
+        d=[y[0]-p[0] for y in Y]; do=[-x for x in d if x<=0 and x>-6]; po=[x for x in d if x>0 and x<6]; mzc+=bool(do) and bool(po)   # staryj schet (lyubye cveta) - tol'ko dlya spravki
+    for p in L:   # pusto mezhdu dvumya yarkimi nochami TOGO ZHE cveta (ne dalee 30 sut), obe yarche pustoj v 4 raza: cvet ob'ekta bol'she ne vydaetsya za propusk
+        if p[3]<=0: continue
+        v=max(p[2],0)+2*p[3]; do=[y for y in L if y[1]==p[1] and 0<p[0]-y[0]<30 and y[2]>8*y[3] and y[2]>4*v]; po=[y for y in L if y[1]==p[1] and 0<y[0]-p[0]<30 and y[2]>8*y[3] and y[2]>4*v]; mz+=bool(do) and bool(po)
+    for p in P:
+        d=[y[0]-p[0] for y in Y]; do=[-x for x in d if x<=0 and x>-6]
         if do and not [x for x in d if x>0] and len(Y)>1 and max(y[0] for y in Y)-min(y[0] for y in Y)>=10: ob=max(ob,1/max(min(do),.5))
-    return raz,mz,ob
+    return raz,mz,ob,mzc
 def razobrat(r):
     o={}
     if r['vid']=='n' or r.get('kr') is None or len(r['kr'])>5: kd=sorted(r['kad']); L=[(k[0],POL.index(k[1]),k[2],k[3],1,0) for k in kd]
@@ -32,7 +38,7 @@ def razobrat(r):
     v=[x for x in L if x[2]>4*x[3] and x[2]>0]; N=sorted(set(int(np.floor(x[0]-.1)) for x in v)); o['nochej']=len(N); o['cvetov']=len(set(x[1] for x in v)); o['polozh']=len(set(x[5] for x in v)) if r['vid']!='n' else 1
     o['tmax'],o['fmax'],o['cmax']=(lambda x:(x[0],x[2],POL[x[1]]))(max(v,key=lambda x:x[2])) if v else (np.nan,np.nan,''); o['mmax']=float(mag(o['fmax'])) if v else np.nan; o['dl']=max(x[0] for x in v)-min(x[0] for x in v) if v else 0.
     for c in range(5): a=[x for x in v if x[1]==c]; o['m'+POL[c]]=float(mag(max(x[2] for x in a))) if a else np.nan
-    o['raz'],o['mezhdu'],o['obr']=kachestvo(r['kr'],r['zn'],L,max(o['fmax'] if v else 0,1e-3)) if (r['vid']!='n' and r.get('kr') is not None and len(r['kr'])<=5) else (0.,0,0.)
+    o['raz'],o['mezhdu'],o['obr'],o['mezhdu_c']=kachestvo(r['kr'],r['zn'],L,max(o['fmax'] if v else 0,1e-3),r['t0'],r['t1']) if (r['vid']!='n' and r.get('kr') is not None and len(r['kr'])<=5) else (0.,0,0.,0)
     F=abs(r['F']); T=max(r.get('Tmx',0) or 0,0); svet=abs(r.get('vneS',0))>5 and abs(r.get('vneF',0))>.12*F; gaia=r.get('gg',np.nan)==r.get('gg',np.nan) and r.get('gd',9)<1.; zv=gaia and (r.get('gpms',0)>5 or abs(r.get('gplx',0))>5); tp=r.get('pext',np.nan); tochka=(tp==tp and tp<.05) or gaia; hz=r.get('hP',1)<.05
     if r.get('izv',99)<3 and abs(r.get('dt',9e9))<250: k='izv'
     elif r['vid']=='z': k='propala'
@@ -58,9 +64,11 @@ def tablica(p,vse=False):
     return S,W
 def ekzamen(S,SN):
     """izvestnye vspyshki 2009-2015: skol'ko vidno i skol'ko najdeno. SN - tablica nom -> mjd"""
-    naj={}
+    naj={}; nsl={}
     for r in S['R'].values():
-        if r.get('izv',99)<3 and abs(r.get('dt',9e9))<250: a=naj.setdefault(r['nom'],0); naj[r['nom']]=max(a,1+(r.get('ok')==1)+(r.get('ok2')==1))
+        if r.get('izv',99)<3 and abs(r.get('dt',9e9))<250:
+            a=naj.setdefault(r['nom'],0); naj[r['nom']]=max(a,1+(r.get('ok')==1)+(r.get('ok2')==1))
+            if r.get('slep',0)==1: a=nsl.setdefault(r['nom'],0); nsl[r['nom']]=max(a,1+(r.get('ok')==1)+(r.get('ok2')==1))   # najdena obshchim otborom, bez podskazki spiska
     o=[]
     for nom,v in S['M'].items():
         m=SN.get(nom); 
@@ -69,7 +77,7 @@ def ekzamen(S,SN):
         for r in v:
             for t,n,f,w,e in r['sez']:
                 if abs(t-m)<140 and f*w>b[0]: b=(f*w,e,n)
-        o.append(dict(nom=nom,mjd=m,S=b[0],kadr3=b[1],kadr=b[2],naj=naj.get(nom,0)))
+        o.append(dict(nom=nom,mjd=m,S=b[0],kadr3=b[1],kadr=b[2],naj=naj.get(nom,0),naj_slep=nsl.get(nom,0)))
     return pd.DataFrame(o)
 def upak(S,W,kl=None):
     """szhatyj vyvoz: tablica + krivye bleska otobrannyh + sezony izvestnyh mest"""

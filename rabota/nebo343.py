@@ -1,3 +1,4 @@
+# PRAVKA Fable 2.01.2027: navedeniya() - kuchki uglov vmesto okrugleniya po setke 3 gradusa (sm. stroku opisaniya funkcii). Ostal'noe bez izmenenij.
 # N343 nebo343.py : karta neba so vremenem na obychnyh yadrah. odin process = odin kusok neba celikom: skachat' kadry, razzhat', razlozhit', najti sobytiya
 # python3 nebo343.py <spisok.json> <papka> <nachalo> <konec> <processov> [vlozh=1/0] [potokov=8]
 import os
@@ -93,10 +94,19 @@ def sezony(t,r=90):
     o=np.argsort(t); s=np.zeros(len(t),np.int32); a=0
     for i,j in zip(o[:-1],o[1:]): a+=t[j]-t[i]>r; s[j]=a
     return s
-def navedeniya(kad):
-    D={}; o=[]
-    for k in kad: m=re.search(r'ps1_\d+_\d+',k['reg']); q=(m.group(0) if m else k['reg'][:30],int(round(k['pa']/3.))); o.append(D.setdefault(q,len(D)))
-    return np.array(o)
+def navedeniya(kad,shir=1.5):
+    """polozhenie kamery = pole i ugol povorota. Ugly odnogo polya sobirayutsya v kuchki (sosedi blizhe shir gradusov, po krugu), a ne okruglyayutsya po setke 3 gradusa:
+    dva pochti ravnyh ugla po raznye storony granicy setki (4.4 i 4.6; 179.9 i -179.9) bol'she ne schitayutsya raznymi polozheniyami"""
+    P={}; o=np.zeros(len(kad),int)
+    for i,k in enumerate(kad): m=re.search(r'ps1_\d+_\d+',k['reg']); P.setdefault(m.group(0) if m else k['reg'][:30],[]).append(i)
+    n=0
+    for pole,I in P.items():
+        a=np.array([kad[i]['pa']%360. for i in I]); j=np.argsort(a); d=np.diff(np.r_[a[j],a[j][0]+360.]); g=np.r_[0,np.cumsum(d[:-1]>shir)]
+        if d[-1]<=shir and g[-1]>0: g[g==g[-1]]=0   # konec kruga smykaetsya s nachalom
+        u={v:q for q,v in enumerate(dict.fromkeys(g.tolist()))}
+        for jj,gg in zip(j,g): o[I[jj]]=n+u[int(gg)]
+        n+=len(u)
+    _,o=np.unique(o,return_inverse=True); p=[]; [p.append(v) for v in o if v not in p]; r={v:q for q,v in enumerate(p)}; return np.array([r[v] for v in o])
 def epohi(ti,mx=11):
     g=np.diff(ti); ep=np.r_[0,np.cumsum(g>2.5)].astype(int)
     while ep.max()+1>mx: k=np.flatnonzero(np.diff(ep)>0); j=k[np.argmin(g[k])]; ep[j+1:]-=1

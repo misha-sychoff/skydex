@@ -1,10 +1,16 @@
+# PRAVKA Fable 2.01.2027: Kusok perevodit LF i Tb v odni edinicy (polnyj potok). Ran'she glubina provala i usilenie linzy byli zavysheny v 2.6-4.5 raza (potok po yadru / znachenie stopki v piksele). Nuzhen chest343.py ryadom.
 # N343 nevozm343.py : sobytiya, kotoryh priroda ne delaet ili pochti ne delaet. vse po gotovym spiskam kandidatov i ih krivym bleska
-import numpy as np,json,glob,os,re
+import numpy as np,json,glob,os,re,sys
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import chest343 as CH
 from scipy.spatial import cKDTree
 B5='grizy'
 class Kusok:
     def __init__(s,f):
         z=np.load(f); s.m=json.loads(str(z['meta'])); s.V={k[2:]:z[k] for k in z.files if k.startswith('v_')}; s.f=np.nan_to_num(z['LF'].astype(np.float64)); s.w=z['LE'].astype(np.float64); K=s.m['kad']; s.t=np.array([k[0] for k in K]); s.b=np.array([B5.index(k[1]) for k in K]); s.g=np.array([k[2] for k in K]); s.n=len(s.V.get('y',[]))
+        if s.n:   # edinicy: LF -> polnyj potok (popravka yadra 7x7 pri sdvige centra), Tb -> polnyj potok postoyannogo istochnika. Dal'she proval, linz, prov sravnivayut odno s odnim
+            see=np.array([k[3] for k in K],float)*4/s.m.get('g',4); s.V['Tb_pix']=s.V['Tb'].copy(); Tb=np.zeros(s.V['Tb'].shape,np.float64)
+            for i in range(s.n): dy,dx=float(s.V['dy'][i]),float(s.V['dx'][i]); kp=np.array([CH.edinicy(a,dy,dx)[0] for a in see]); s.f[i]/=kp; s.w[i]*=kp; Tb[i]=np.nan_to_num(CH.tb_potok(s.V['Tb'][i].astype(float),s.b,see,dy,dx))
+            s.V['Tb']=Tb
     def okno(s,i): return (s.t>=s.V['t0'][i]-.01)&(s.t<=s.V['t1'][i]+.01)&(s.w[i]>0)
     def cveta(s,i,m=None):
         """srednij potok v kazhdoj polose v okne, oshibka (s dobavkoj 5 %)"""

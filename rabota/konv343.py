@@ -1,3 +1,4 @@
+# PRAVKA Fable 2.01.2027 (otbor): (1) 'tiho vne okna' beretsya iz kolonki tih2 (sud343+chest343): sobstvennaya ten' sobytiya v prochih sezonah bol'she ne vybrasyvaet slabye vspyshki (v ispytanii staroe pravilo teryalo 40 % podsadok, 75-80 % slabee 15 mkYan); (2) 'propala' otbiraetsya po dole ischeznuvshego sveta gl v odnih edinicah (ran'she potok po yadru sravnivalsya so znacheniem stopki v piksele, raznica v 2.6-4.5 raza); (3) sila okna s popravkoj kS ne nizhe 7; (4) kolonka slep: 1, esli stroka proshla obshchij otbor sama, a ne tol'ko po spisku izvestnyh (dlya chestnogo ekzamena).
 # N343 konv343.py : konvejer na kazhdoj mashine. Kazhdye N minut: spisok sud'i -> otbor -> lupa (0.25", otdel'nye kadry) -> katalogi -> tablica s krivymi bleska
 # python3 konv343.py <karta> <sud> <vyhod> <processov lupy> <minut>
 import os
@@ -16,15 +17,19 @@ def mesta(Q,r,kl):
         g=[j for j in T.query_ball_point(xyz(Q.ra[i],Q.de[i]),r/206265) if not vz[j]]; vz[g]=True; k.append(i); ns.append(len(set(tuple(Q[c].iat[j] for c in kl) for j in g)))
     R=Q.iloc[k].copy(); R['nsob']=ns; return R
 def otbor(A):
-    O,N=metka(A['O'].copy(),'t0'),metka(A['N'].copy(),'t'); O['dni']=O.t1-O.t0; T5=O[['Tg','Tr','Ti','Tz','Ty5']].to_numpy(float); O['Tmx']=np.nanmax(np.where(T5>0,T5,0.),1); tih=np.abs(O.fo)<np.maximum(3*O.so,.06*np.abs(O.F)); o=[]
-    s=mesta(O[(O.P>.3)&(O.zn>0)],1.5,['a']); s=s[(s.P>np.where(s.cn>=2,.4,.75))&(s.gr<.5)&(s.nsob<=2)&(np.abs(s.fo)<np.maximum(3*s.so,.06*np.abs(s.F)))]; s['vid']='s'; o.append(s)
+    # slep=1: stroka proshla obshchij otbor sama, bez podskazki spiska izvestnyh
+    O,N=metka(A['O'].copy(),'t0'),metka(A['N'].copy(),'t'); O['dni']=O.t1-O.t0; T5=O[['Tg','Tr','Ti','Tz','Ty5']].to_numpy(float); O['Tmx']=np.nanmax(np.where(T5>0,T5,0.),1); tih0=np.abs(O.fo)<np.maximum(3*O.so,.06*np.abs(O.F)); o=[]
+    nov='tih2' in O and O.tih2.notna().any()   # novye kolonki sud343 (chest343); esli ih net - staroe pravilo
+    tih=np.where(O.tih2.notna(),O.tih2==1,tih0) if nov else tih0; O['tih']=tih.astype(int); sil=(O.S*O.kS.fillna(1.)>=7.) if nov else np.ones(len(O),bool)   # chestnaya sila okna ne nizhe zayavlennyh 7
+    glz=np.where(O.gl.notna(),(O.gl>.5)&(O.gl<1.5),(np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)) if nov else (np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)   # propala: ischezlo ot 50 do 150 % postoyannogo sveta, v odnih edinicah
+    s=mesta(O[(O.P>.3)&(O.zn>0)&sil],1.5,['a']); s=s[(s.P>np.where(s.cn>=2,.4,.75))&(s.gr<.5)&(s.nsob<=2)&(s.tih==1)]; s['vid']='s'; s['slep']=1; o.append(s)
     e=O[(O.izv<3)&(np.abs(O.dt)<200)&(O.zn>0)&(O.P>.1)]
     if len(e): e=mesta(e,3.,['a']); e['vid']='s'; e['ekz']=1; o.append(e)
-    z=O[(O.zn<0)&(O.P>.85)&(O.gr<.5)&(np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)&tih]
-    if len(z): z=mesta(z,1.5,['a']); z=z[z.nsob<=2]; z['vid']='z'; o.append(z)
+    z=O[(O.zn<0)&(O.P>.85)&(O.gr<.5)&glz&tih&sil]
+    if len(z): z=mesta(z,1.5,['a']); z=z[z.nsob<=2]; z['vid']='z'; z['slep']=1; o.append(z)
     n=N[(N.P>.92)&(N.nv<40)]
-    if len(n): n=n.assign(noc=np.round(n.t)); n=mesta(n,1.5,['noc']); n=n[n.nsob<=2]; n['vid']='n'; n['zn']=1; n['t0']=n.t; n['t1']=n.t+.6; o.append(n)
-    Q=pd.concat(o,ignore_index=True); Q['ekz']=Q.get('ekz',0); Q['ekz']=Q.ekz.fillna(0).astype(int); Q['id']=[f'{c}_{v}{int(i)}' for c,v,i in zip(Q.c,Q.vid,Q.i)]; Q=Q.sort_values('ekz',ascending=False).drop_duplicates('id'); return Q.drop(columns=[c for c in ('_x','ni') if c in Q])
+    if len(n): n=n.assign(noc=np.round(n.t)); n=mesta(n,1.5,['noc']); n=n[n.nsob<=2]; n['vid']='n'; n['zn']=1; n['t0']=n.t; n['t1']=n.t+.6; n['slep']=1; o.append(n)
+    Q=pd.concat(o,ignore_index=True); Q['ekz']=Q.get('ekz',0); Q['ekz']=Q.ekz.fillna(0).astype(int); Q['slep']=Q.get('slep',0); Q['slep']=Q.slep.fillna(0).astype(int); Q['id']=[f'{c}_{v}{int(i)}' for c,v,i in zip(Q.c,Q.vid,Q.i)]; Q['slep']=Q.groupby('id').slep.transform('max'); Q=Q.sort_values('ekz',ascending=False).drop_duplicates('id'); return Q.drop(columns=[c for c in ('_x','ni') if c in Q])
 def tochno(l,fw,y,x):
     """mesto v odnom kadre do 0.05 pikselya"""
     A,s,_=l; r=8; g=slice(L.HW-r,L.HW+r+1); a=A[g,g]; v=np.isfinite(a); w=v/s**2; a=np.where(v,a,0.); n=2*r+1
