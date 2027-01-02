@@ -111,55 +111,59 @@ void stopka(const f32*Y,int H,int W,const int*idx,int nb,const f32*gs,int ky,int
     for(int k=0;k<nb;k++){int i=idx[k]; const f32*G=gs+(int64_t)i*ky*kx; for(int y=0;y<H;y++){strok(G,ky,kx,H,W,y,g.data(),t.data()); const f32*p=Y+i*HW+(int64_t)y*W,*m=med+(int64_t)y*W; f32*a=S0+(int64_t)y*W,*b=S1+(int64_t)y*W; f32 ci=c[i];
         for(int x=0;x<W;x++){f32 s=g[x]*ci,v=s*s,mm=m[x]>0?m[x]:0,d=p[x]*ci-m[x]; int ok=(p[x]>BADT)&(d*d<36*(v+.0225f*mm*mm)); f32 w=ok?1/v:0.f; a[x]+=w; b[x]+=ok?w*p[x]*ci:0.f;}}}
 }
+}
 // ---------- "sid mesta" dlya yarkih pikselej. po 16 pikselej srazu
 #define L_ 16
-typedef f32 vl[L_] __attribute__((aligned(64)));
-struct Nak{ // nakopitel' normal'nyh uravnenij
-    int K,KK; std::vector<f32> m; f32*H,*C,*g,*D,*R; Nak(int K):K(K),KK(K*(K+1)/2),m((size_t)(KK+5*K+K+10)*L_+32){f32*p=(f32*)(((uintptr_t)m.data()+63)&~(uintptr_t)63); H=p;C=H+KK*L_;g=C+5*K*L_;D=g+K*L_;R=D+5*L_;}
-    void nul(){memset(H,0,(size_t)(KK+5*K+K+10)*L_*4);}
-};
-static inline void dobav(Nak&n,int b,const f32*A,const f32*AA,const f32*cb,const f32*w,const f32*y){
-    const int K=n.K,KK=n.KK; vl wc,wcc,wcy; f32*D=n.D+b*L_,*R=n.R+b*L_; for(int l=0;l<L_;l++){wc[l]=w[l]*cb[l]; wcc[l]=wc[l]*cb[l]; wcy[l]=wc[l]*y[l]; D[l]+=w[l]; R[l]+=w[l]*y[l];}
-    f32*C=n.C+b*K*L_; for(int a=0;a<K;a++){f32 A_=A[a]; f32*c=C+a*L_,*g=n.g+a*L_; for(int l=0;l<L_;l++){c[l]+=A_*wc[l]; g[l]+=A_*wcy[l];}}
-    f32*H=n.H; for(int q=0;q<KK;q++){f32 a=AA[q]; f32*h=H+q*L_; for(int l=0;l<L_;l++)h[l]+=a*wcc[l];}
-}
-struct Resh{int K,KK; std::vector<f32> m; f32*L,*r,*be,*iD; Resh(int K):K(K),KK(K*(K+1)/2),m((size_t)(KK+K+10)*L_+32){f32*p=(f32*)(((uintptr_t)m.data()+63)&~(uintptr_t)63); L=p; r=L+KK*L_; be=r+K*L_; iD=be+5*L_;}};
+typedef f32 V16 __attribute__((vector_size(64),aligned(64)));
+typedef int32_t I16 __attribute__((vector_size(64),aligned(64)));
+static inline V16 kor(V16 a){V16 o; __m256*p=(__m256*)&a,*q=(__m256*)&o; q[0]=_mm256_sqrt_ps(p[0]); q[1]=_mm256_sqrt_ps(p[1]); return o;}
+static inline V16 vse(f32 x){return V16{x,x,x,x,x,x,x,x,x,x,x,x,x,x,x,x};}
+struct Bufv{std::vector<f32> m; V16*p; Bufv(size_t n):m((n+1)*L_+16){p=(V16*)(((uintptr_t)m.data()+63)&~(uintptr_t)63);} Bufv(const Bufv&)=delete;};
 #define IX(a,c) ((a)*((a)+1)/2+(c))
-static void reshit(const Nak&n,const f32*pr,f32 eps,Resh&s){ // isklyuchaem 5 cvetov, potom Holeckij
-    const int K=n.K; vl t; for(int b=0;b<5;b++)for(int l=0;l<L_;l++)s.iD[b*L_+l]=1/(n.D[b*L_+l]+eps);
-    memcpy(s.L,n.H,(size_t)n.KK*L_*4); memcpy(s.r,n.g,(size_t)K*L_*4);
-    for(int a=0;a<K;a++)for(int l=0;l<L_;l++)s.L[IX(a,a)*L_+l]+=pr[a*L_+l];
-    for(int b=0;b<5;b++){const f32*C=n.C+b*K*L_,*iD=s.iD+b*L_,*R=n.R+b*L_; for(int a=0;a<K;a++){const f32*ca=C+a*L_; for(int l=0;l<L_;l++)t[l]=ca[l]*iD[l]; for(int c=0;c<=a;c++){const f32*cc=C+c*L_; f32*h=s.L+IX(a,c)*L_; for(int l=0;l<L_;l++)h[l]-=t[l]*cc[l];} f32*r=s.r+a*L_; for(int l=0;l<L_;l++)r[l]-=t[l]*R[l];}}
-    for(int a=0;a<K;a++){f32*d=s.L+IX(a,a)*L_; for(int c=0;c<a;c++){f32*h=s.L+IX(a,c)*L_; for(int q=0;q<c;q++){const f32*u=s.L+IX(a,q)*L_,*v=s.L+IX(c,q)*L_; for(int l=0;l<L_;l++)h[l]-=u[l]*v[l];} const f32*e=s.L+IX(c,c)*L_; for(int l=0;l<L_;l++)h[l]*=e[l]; for(int l=0;l<L_;l++)d[l]-=h[l]*h[l];} const f32*p0=pr+a*L_; for(int l=0;l<L_;l++){f32 v=d[l]; v=v>1e-4f*p0[l]?v:1e-4f*p0[l]; d[l]=1/std::sqrt(v);}} // na diagonali 1/L
-    for(int a=0;a<K;a++){f32*r=s.r+a*L_; for(int c=0;c<a;c++){const f32*h=s.L+IX(a,c)*L_,*q=s.r+c*L_; for(int l=0;l<L_;l++)r[l]-=h[l]*q[l];} const f32*d=s.L+IX(a,a)*L_; for(int l=0;l<L_;l++)r[l]*=d[l];}
-    for(int a=K-1;a>=0;a--){f32*r=s.r+a*L_; for(int c=a+1;c<K;c++){const f32*h=s.L+IX(c,a)*L_,*q=s.r+c*L_; for(int l=0;l<L_;l++)r[l]-=h[l]*q[l];} const f32*d=s.L+IX(a,a)*L_; for(int l=0;l<L_;l++)r[l]*=d[l];}
-    for(int b=0;b<5;b++){f32*o=s.be+b*L_; const f32*C=n.C+b*K*L_,*iD=s.iD+b*L_,*R=n.R+b*L_; for(int l=0;l<L_;l++)o[l]=R[l]; for(int a=0;a<K;a++){const f32*c=C+a*L_,*r=s.r+a*L_; for(int l=0;l<L_;l++)o[l]-=c[l]*r[l];} for(int l=0;l<L_;l++)o[l]*=iD[l];}
+template<int K> struct Nak{ // nakopitel' normal'nyh uravnenij
+    enum{KK=K*(K+1)/2,VSEGO=KK+6*K+10}; V16 H[KK],C[5*K],g[K],D[5],R[5];
+    V16*vs(){return (V16*)this;} void nul(){memset((void*)this,0,sizeof(*this));}
+};
+template<int K> static inline void dobav(Nak<K>&n,int b,const f32*A,const f32*AA,V16 cb,V16 w,V16 y){
+    V16 wc=w*cb,wcc=wc*cb,wcy=wc*y; n.D[b]+=w; n.R[b]+=w*y; V16*C=n.C+b*K; for(int a=0;a<K;a++){C[a]+=A[a]*wc; n.g[a]+=A[a]*wcy;} for(int q=0;q<Nak<K>::KK;q++)n.H[q]+=AA[q]*wcc;
 }
-static inline void predsk(const Resh&s,int b,const f32*A,const f32*cb,f32*M){const int K=s.K; vl t; for(int l=0;l<L_;l++)t[l]=0; for(int a=0;a<K;a++){f32 A_=A[a]; const f32*r=s.r+a*L_; for(int l=0;l<L_;l++)t[l]+=A_*r[l];} const f32*be=s.be+b*L_; for(int l=0;l<L_;l++)M[l]=be[l]+cb[l]*t[l];}
-static inline void oshib(const Nak&n,const Resh&s,int b,const f32*A,const f32*cb,f32*q){const int K=s.K; vl x[32]; const f32*C=n.C+b*K*L_,*iD=s.iD+b*L_; for(int l=0;l<L_;l++)q[l]=iD[l];
-    for(int a=0;a<K;a++){f32 A_=A[a]; const f32*c=C+a*L_; f32*u=x[a]; for(int l=0;l<L_;l++)u[l]=cb[l]*A_-c[l]*iD[l]; for(int e=0;e<a;e++){const f32*h=s.L+IX(a,e)*L_,*v=x[e]; for(int l=0;l<L_;l++)u[l]-=h[l]*v[l];} const f32*d=s.L+IX(a,a)*L_; for(int l=0;l<L_;l++){u[l]*=d[l]; q[l]+=u[l]*u[l];}}}
-// yarkie pikseli: idx - nomera pikselej (y*W+x), P shtuk. Y perezapisyvaetsya ostatkom "bez svoego sezona", S - oshibka (half)
-// T[5], med[5] stopki, cb[5] mestnye cveta, tm i Tr; tau[K]; gk[N] foton. shum; sez[N]
-void sid_yark(f32*Y,uint16_t*S,int N,int H,int W,const int*idx,int P,const int*b,const int*sez,int ns,const f32*A,int K,const f32*gs,int ky,int kx,const f32*c,const f32*gk,const f32*T,const f32*med,const f32*cb,const f32*tm,const f32*Tr,const f32*tau,f32 gmed,f32 eps){
-    int64_t HW=(int64_t)H*W; int KK=K*(K+1)/2; std::vector<f32> AA((size_t)N*KK); for(int j=0;j<N;j++)for(int a=0;a<K;a++)for(int e=0;e<=a;e++)AA[(size_t)j*KK+IX(a,e)]=A[j*K+a]*A[j*K+e];
-    std::vector<f32> buf((size_t)N*L_*6+64); f32*p=(f32*)(((uintptr_t)buf.data()+63)&~(uintptr_t)63); f32*y=p,*v=y+(size_t)N*L_,*w=v+(size_t)N*L_,*w0=w+(size_t)N*L_,*M=w0+(size_t)N*L_,*q=M+(size_t)N*L_;
-    Nak tot(K); std::vector<Nak> ns_; for(int s=0;s<ns;s++)ns_.emplace_back(K); Nak bez(K); Resh R(K); std::vector<f32> prm((size_t)K*L_+32),cbm(5*L_+32); f32*pr=(f32*)(((uintptr_t)prm.data()+63)&~(uintptr_t)63),*cbl=(f32*)(((uintptr_t)cbm.data()+63)&~(uintptr_t)63); int ii[L_];
+template<int K> struct Resh{V16 L[K*(K+1)/2],r[K],be[5],iD[5];};
+template<int K> static void reshit(const Nak<K>&n,const V16*pr,f32 eps,Resh<K>&s){ // isklyuchaem 5 cvetov, potom Holeckij
+    for(int b=0;b<5;b++)s.iD[b]=1.f/(n.D[b]+eps); memcpy((void*)s.L,(const void*)n.H,sizeof(s.L)); memcpy((void*)s.r,(const void*)n.g,sizeof(s.r)); for(int a=0;a<K;a++)s.L[IX(a,a)]+=pr[a];
+    for(int b=0;b<5;b++){const V16*C=n.C+b*K; for(int a=0;a<K;a++){V16 t=C[a]*s.iD[b]; V16*h=s.L+IX(a,0); for(int c=0;c<=a;c++)h[c]-=t*C[c]; s.r[a]-=t*n.R[b];}}
+    for(int a=0;a<K;a++){V16*La=s.L+IX(a,0); V16 d=La[a]; for(int c=0;c<a;c++){V16 h=La[c]; const V16*Lc=s.L+IX(c,0); for(int q=0;q<c;q++)h-=La[q]*Lc[q]; h*=Lc[c]; La[c]=h; d-=h*h;} V16 m=1e-4f*pr[a]; d=d>m?d:m; La[a]=1.f/kor(d);} // na diagonali 1/L
+    for(int a=0;a<K;a++){V16 r=s.r[a]; const V16*La=s.L+IX(a,0); for(int c=0;c<a;c++)r-=La[c]*s.r[c]; s.r[a]=r*La[a];}
+    for(int a=K-1;a>=0;a--){V16 r=s.r[a]; for(int c=a+1;c<K;c++)r-=s.L[IX(c,a)]*s.r[c]; s.r[a]=r*s.L[IX(a,a)];}
+    for(int b=0;b<5;b++){V16 o=n.R[b]; const V16*C=n.C+b*K; for(int a=0;a<K;a++)o-=C[a]*s.r[a]; s.be[b]=o*s.iD[b];}
+}
+template<int K> static inline V16 predsk(const Resh<K>&s,int b,const f32*A,V16 cb){V16 t=vse(0); for(int a=0;a<K;a++)t+=A[a]*s.r[a]; return s.be[b]+cb*t;}
+template<int K> static inline V16 oshib(const Nak<K>&n,const Resh<K>&s,int b,const f32*A,V16 cb){V16 x[K]; const V16*C=n.C+b*K; V16 iD=s.iD[b],q=iD; for(int a=0;a<K;a++){V16 u=cb*A[a]-C[a]*iD; const V16*La=s.L+IX(a,0); for(int e=0;e<a;e++)u-=La[e]*x[e]; u*=La[a]; x[a]=u; q+=u*u;} return q;}
+template<int K> static void yark_(f32*Y,uint16_t*S,int N,int H,int W,const int*idx,int P,const int*b,const int*sez,int ns,const f32*A,const f32*gs,int ky,int kx,const f32*c,const f32*gk,const f32*T,const f32*med,const f32*cb,const f32*tm,const f32*Tr,const f32*tau,f32 gmed,f32 eps){
+    int64_t HW=(int64_t)H*W; const int KK=K*(K+1)/2; std::vector<f32> AA((size_t)N*KK); for(int j=0;j<N;j++)for(int a=0;a<K;a++)for(int e=0;e<=a;e++)AA[(size_t)j*KK+IX(a,e)]=A[j*K+a]*A[j*K+e];
+    Bufv bf((size_t)N*6); V16*y=bf.p,*v=y+N,*w=v+N,*w0=w+N,*M=w0+N,*q=M+N; const int NV=sizeof(Nak<K>)/sizeof(V16); Bufv bn((size_t)NV*(ns+2)); Nak<K>*ns_=(Nak<K>*)bn.p,&tot=ns_[ns],&bez=ns_[ns+1]; Bufv br(sizeof(Resh<K>)/sizeof(V16)); Resh<K>&R=*(Resh<K>*)br.p; V16 pr[K],cbl[5]; int ii[L_]; const V16 nol=vse(0);
     for(int p0=0;p0<P;p0+=L_){
         int m=std::min(L_,P-p0); for(int l=0;l<L_;l++)ii[l]=idx[p0+std::min(l,m-1)];
-        for(int bb=0;bb<5;bb++)for(int l=0;l<L_;l++)cbl[bb*L_+l]=cb[bb*HW+ii[l]];
-        for(int a=0;a<K;a++)for(int l=0;l<L_;l++){f32 t=tau[a]*(tm[ii[l]]*.6f+.2f*std::max(Tr[ii[l]],0.f)),e=1e-3f*gmed; pr[a*L_+l]=1/(t*t+e*e);}
-        for(int j=0;j<N;j++){const f32*Yj=Y+j*HW,*G=gs+(int64_t)j*ky*kx,*Tb=T+b[j]*HW,*mb=med+b[j]*HW; f32 cj=c[j],gj=gk[j];
-            for(int l=0;l<L_;l++){int i=ii[l],yy=i/W,xx=i%W; f32 fy=std::min(std::max((yy+.5f)*ky/H-.5f,0.f),(f32)(ky-1)),fx=std::min(std::max((xx+.5f)*kx/W-.5f,0.f),(f32)(kx-1)); int j0=std::min((int)fy,std::max(ky-2,0)),i0=std::min((int)fx,std::max(kx-2,0)),j1=std::min(j0+1,ky-1),i1=std::min(i0+1,kx-1); fy-=j0;fx-=i0; f32 s=((G[j0*kx+i0]*(1-fx)+G[j0*kx+i1]*fx)*(1-fy)+(G[j1*kx+i0]*(1-fx)+G[j1*kx+i1]*fx)*fy)*cj;
-                f32 t=std::max(Tb[i],0.f),vv=s*s+t*gj+6.4e-5f*t*t,yv=Yj[i]; int ok=yv>BADT; yv=ok?yv*cj:0.f; f32 d=yv-mb[i]; int net=d*d<49*(vv+.0625f*t*t); y[j*L_+l]=yv; v[j*L_+l]=vv; w0[j*L_+l]=ok?1/vv:0.f; w[j*L_+l]=ok&&net?1/vv:0.f;}}
+        for(int bb=0;bb<5;bb++)for(int l=0;l<L_;l++)cbl[bb][l]=cb[bb*HW+ii[l]];
+        for(int a=0;a<K;a++)for(int l=0;l<L_;l++){f32 t=tau[a]*(tm[ii[l]]*.6f+.2f*std::max(Tr[ii[l]],0.f)),e=1e-3f*gmed; pr[a][l]=1/(t*t+e*e);}
+        V16 ufx,ufy; int uj0[L_],ui0[L_]; for(int l=0;l<L_;l++){int i=ii[l],yy=i/W,xx=i%W; f32 fy=std::min(std::max((yy+.5f)*ky/H-.5f,0.f),(f32)(ky-1)),fx=std::min(std::max((xx+.5f)*kx/W-.5f,0.f),(f32)(kx-1)); uj0[l]=std::min((int)fy,std::max(ky-2,0)); ui0[l]=std::min((int)fx,std::max(kx-2,0)); ufy[l]=fy-uj0[l]; ufx[l]=fx-ui0[l];}
+        for(int j=0;j<N;j++){const f32*Yj=Y+j*HW,*G=gs+(int64_t)j*ky*kx,*Tb=T+b[j]*HW,*mb=med+b[j]*HW; f32 cj=c[j],gj=gk[j]; V16 g00,g01,g10,g11,t_,yv,md;
+            for(int l=0;l<L_;l++){int i=ii[l],a=uj0[l]*kx+ui0[l],dx=ui0[l]+1<kx,dy=uj0[l]+1<ky?kx:0; g00[l]=G[a];g01[l]=G[a+dx];g10[l]=G[a+dy];g11[l]=G[a+dy+dx]; t_[l]=Tb[i]; yv[l]=Yj[i]; md[l]=mb[i];}
+            V16 s=((g00*(1-ufx)+g01*ufx)*(1-ufy)+(g10*(1-ufx)+g11*ufx)*ufy)*cj; V16 t=t_>nol?t_:nol,vv=s*s+t*gj+6.4e-5f*t*t; I16 ok=yv>BADT; yv=ok?yv*cj:nol; V16 d=yv-md; I16 net=d*d<49.f*(vv+.0625f*t*t); V16 iv=1.f/vv; y[j]=yv; v[j]=vv; w0[j]=ok?iv:nol; w[j]=(ok&net)?iv:nol;}
         for(int it=0;it<3;it++){
-            tot.nul(); if(it<2){for(int j=0;j<N;j++)dobav(tot,b[j],A+j*K,&AA[(size_t)j*KK],cbl+b[j]*L_,w+j*L_,y+j*L_);}
-            else{for(int s=0;s<ns;s++)ns_[s].nul(); for(int j=0;j<N;j++)dobav(ns_[sez[j]],b[j],A+j*K,&AA[(size_t)j*KK],cbl+b[j]*L_,w+j*L_,y+j*L_); size_t nn=(size_t)(KK+6*K+10)*L_; for(int s=0;s<ns;s++)for(size_t z=0;z<nn;z++)tot.H[z]+=ns_[s].H[z]; break;}
-            reshit(tot,pr,eps,R); f32 por=it==0?64.f:25.f;
-            for(int j=0;j<N;j++){predsk(R,b[j],A+j*K,cbl+b[j]*L_,M+j*L_); for(int l=0;l<L_;l++){f32 d=y[j*L_+l]-M[j*L_+l]; w[j*L_+l]=(d*d*w0[j*L_+l]<por*.72f)&&w[j*L_+l]>0?w0[j*L_+l]:0.f;}}
+            if(it<2){tot.nul(); for(int j=0;j<N;j++)dobav<K>(tot,b[j],A+j*K,&AA[(size_t)j*KK],cbl[b[j]],w[j],y[j]);}
+            else{memset((void*)ns_,0,sizeof(Nak<K>)*ns); for(int j=0;j<N;j++)dobav<K>(ns_[sez[j]],b[j],A+j*K,&AA[(size_t)j*KK],cbl[b[j]],w[j],y[j]); tot.nul(); V16*t=tot.vs(); for(int s=0;s<ns;s++){const V16*u=ns_[s].vs(); for(int z=0;z<NV;z++)t[z]+=u[z];} break;}
+            reshit<K>(tot,pr,eps,R); f32 por=(it==0?64.f:25.f)*.72f; for(int j=0;j<N;j++){V16 d=y[j]-predsk<K>(R,b[j],A+j*K,cbl[b[j]]); I16 k=(d*d*w0[j]<por)&(w[j]>nol); w[j]=k?w0[j]:nol;}
         }
-        for(int s=0;s<ns;s++){size_t nn=(size_t)(KK+6*K+10)*L_; for(size_t z=0;z<nn;z++)bez.H[z]=tot.H[z]-ns_[s].H[z]; for(int z=0;z<5*L_;z++)bez.D[z]=bez.D[z]>0?bez.D[z]:0.f; reshit(bez,pr,eps,R); for(int j=0;j<N;j++)if(sez[j]==s){predsk(R,b[j],A+j*K,cbl+b[j]*L_,M+j*L_); oshib(bez,R,b[j],A+j*K,cbl+b[j]*L_,q+j*L_);}}
-        for(int j=0;j<N;j++){f32*Yj=Y+j*HW; uint16_t*Sj=S+j*HW; for(int l=0;l<m;l++){f32 vp=v[j*L_+l]+q[j*L_+l]; int ok=w0[j*L_+l]>0&&vp<400*v[j*L_+l]&&std::isfinite(M[j*L_+l]); Yj[ii[l]]=ok?y[j*L_+l]-M[j*L_+l]:BAD; Sj[ii[l]]=_cvtss_sh(std::min(std::sqrt(vp),6e4f),0);}}
+        for(int s=0;s<ns;s++){const V16*t=tot.vs(),*u=ns_[s].vs(); V16*z_=bez.vs(); for(int z=0;z<NV;z++)z_[z]=t[z]-u[z]; for(int z=0;z<5;z++)bez.D[z]=bez.D[z]>nol?bez.D[z]:nol; reshit<K>(bez,pr,eps,R); for(int j=0;j<N;j++)if(sez[j]==s){M[j]=predsk<K>(R,b[j],A+j*K,cbl[b[j]]); q[j]=oshib<K>(bez,R,b[j],A+j*K,cbl[b[j]]);}}
+        for(int j=0;j<N;j++){f32*Yj=Y+j*HW; uint16_t*Sj=S+j*HW; for(int l=0;l<m;l++){f32 vp=v[j][l]+q[j][l]; int ok=w0[j][l]>0&&vp<400*v[j][l]&&std::isfinite(M[j][l]); Yj[ii[l]]=ok?y[j][l]-M[j][l]:BAD; Sj[ii[l]]=_cvtss_sh(std::min(std::sqrt(vp),6e4f),0);}}
     }
+}
+// yarkie pikseli: idx - nomera pikselej (y*W+x), P shtuk. Y perezapisyvaetsya ostatkom "bez svoego sezona", S - oshibka (half)
+// T[5], med[5] stopki, cb[5] mestnye cveta, tm i Tr; tau[K]; gk[N] foton. shum; sez[N]. K tol'ko 2..12 (inache vozvrat -1)
+#define VET(k) case k: yark_<k>(Y,S,N,H,W,idx,P,b,sez,ns,A,gs,ky,kx,c,gk,T,med,cb,tm,Tr,tau,gmed,eps); return 0;
+extern "C" {
+int sid_yark(f32*Y,uint16_t*S,int N,int H,int W,const int*idx,int P,const int*b,const int*sez,int ns,const f32*A,int K,const f32*gs,int ky,int kx,const f32*c,const f32*gk,const f32*T,const f32*med,const f32*cb,const f32*tm,const f32*Tr,const f32*tau,f32 gmed,f32 eps){
+    switch(K){VET(2)VET(3)VET(4)VET(5)VET(6)VET(7)VET(8)VET(9)VET(10)VET(11)VET(12)} return -1;
 }
 // blednye pikseli (yark[p]==0): tol'ko cveta, srednee po drugim sezonam
 void sid_bled(f32*Y,uint16_t*S,int N,int H,int W,const uint8_t*yark,const int*b,const int*sez,int ns,const f32*gs,int ky,int kx,const f32*c,const f32*gk,const f32*T,const f32*med){
@@ -176,24 +180,33 @@ void sid_bled(f32*Y,uint16_t*S,int N,int H,int W,const uint8_t*yark,const int*b,
             for(;x<W;x++)if(!yk[x]){f32 d0=z0[x]-s0[x],d1=z1[x]-s1[x],v=g[x]; int ver=d0*v>1.f/300; f32 id=ver?1/d0:1.f; int ok=ver&&Yj[x]>BADT; Yj[x]=ok?Yj[x]*cj-d1*id:BAD; Sj[x]=_cvtss_sh(std::min(std::sqrt(v+id),6e4f),0);}}
     }
 }
-// ---------- tochka + postoyannyj fon v okne 9x9. yadra ranga 2. vyhod: potok a, obratnaya oshibka iw (0 gde nel'zya); stroki y0..y1
-void psfkadr(const f32*R,const uint16_t*S,int H,int W,const f32*kv,const f32*kh,const f32*kv2,const f32*kh2,int y0,int y1,f32*a,f32*iw){
-    const int r=3,B=4; int W2=(W+31)&~15; const int NR=16; std::vector<f32> buf((size_t)W2*(NR*2+16)+64); f32*p=(f32*)(((uintptr_t)buf.data()+63)&~(uintptr_t)63); f32*wr[NR],*wy[NR]; for(int i=0;i<NR;i++){wr[i]=p+(size_t)W2*i+8; wy[i]=p+(size_t)W2*(NR+i)+8;} f32*t[16]; for(int i=0;i<16;i++)t[i]=p+(size_t)W2*(2*NR+i)+8; std::vector<uint8_t> ob((size_t)W2*NR+64),s9(W2+64),s3(W2+64); uint8_t*ok[NR]; for(int i=0;i<NR;i++)ok[i]=ob.data()+(size_t)W2*i+8;
-    auto zagr=[&](int y){int i=((y%NR)+NR)%NR; f32*w=wr[i],*q=wy[i]; uint8_t*o=ok[i]; if(y<0||y>=H){for(int x=-8;x<W+8;x++){w[x]=0;q[x]=0;o[x]=0;}return;} const f32*Rr=R+(int64_t)y*W; const uint16_t*Ss=S+(int64_t)y*W; int kr=(y<4||y>=H-4); int x=0;
-        for(;x+8<=W;x+=8){__m256 s=_mm256_cvtph_ps(_mm_loadu_si128((const __m128i*)(Ss+x))),y_=_mm256_loadu_ps(Rr+x),g=_mm256_cmp_ps(y_,_mm256_set1_ps(BADT),_CMP_GT_OQ),iv=_mm256_and_ps(g,_mm256_div_ps(_mm256_set1_ps(1.f),_mm256_mul_ps(s,s))); _mm256_storeu_ps(w+x,iv); _mm256_storeu_ps(q+x,_mm256_mul_ps(iv,_mm256_and_ps(g,y_))); int mk=_mm256_movemask_ps(g); for(int k=0;k<8;k++)o[x+k]=(mk>>k)&1;}
+// ---------- tochka + postoyannyj fon v okne (2rb+1)^2. yadra 7x7 ranga 2, simmetrichnye. vyhod: potok a, obratnaya oshibka iw (0 gde nel'zya); stroki y0..y1
+void psfkadr(const f32*R,const uint16_t*S,int H,int W,const f32*kv,const f32*kh,const f32*kv2,const f32*kh2,int y0,int y1,int rb,f32*a,f32*iw){
+    const int NR=32,nb=2*rb+1; const f32 nmin=.6925f*nb*nb; int W2=(W+63)&~15; std::vector<f32> buf((size_t)W2*(NR*3+16)+64); f32*p=(f32*)(((uintptr_t)buf.data()+63)&~(uintptr_t)63); f32*wr[NR],*wy[NR],*ok[NR]; for(int i=0;i<NR;i++){wr[i]=p+(size_t)W2*i+24; wy[i]=p+(size_t)W2*(NR+i)+24; ok[i]=p+(size_t)W2*(2*NR+i)+24;} f32*t[16]; for(int i=0;i<16;i++)t[i]=p+(size_t)W2*(3*NR+i)+24;
+    auto zagr=[&](int y){int i=((y%NR)+NR)%NR; f32*w=wr[i],*q=wy[i],*o=ok[i]; if(y<4||y>=H-4){memset(w-24,0,(size_t)W2*4);memset(q-24,0,(size_t)W2*4);memset(o-24,0,(size_t)W2*4);return;} const f32*Rr=R+(int64_t)y*W; const uint16_t*Ss=S+(int64_t)y*W; int x=0; const __m256 bd=_mm256_set1_ps(BADT),e=_mm256_set1_ps(1.f);
+        for(;x+8<=W;x+=8){__m256 s=_mm256_cvtph_ps(_mm_loadu_si128((const __m128i*)(Ss+x))),y_=_mm256_loadu_ps(Rr+x),g=_mm256_cmp_ps(y_,bd,_CMP_GT_OQ),iv=_mm256_and_ps(g,_mm256_div_ps(e,_mm256_mul_ps(s,s))); _mm256_storeu_ps(w+x,iv); _mm256_storeu_ps(q+x,_mm256_mul_ps(iv,_mm256_and_ps(g,y_))); _mm256_storeu_ps(o+x,_mm256_and_ps(g,e));}
         for(;x<W;x++){int g=Rr[x]>BADT; f32 s=_cvtsh_ss(Ss[x]); w[x]=g?1/(s*s):0.f; q[x]=g?w[x]*Rr[x]:0.f; o[x]=g;}
-        if(kr)for(x=0;x<W;x++){w[x]=0;q[x]=0;o[x]=0;} for(x=0;x<4;x++){w[x]=q[x]=0;o[x]=0;w[W-1-x]=q[W-1-x]=0;o[W-1-x]=0;} for(x=1;x<=8;x++){w[-x]=q[-x]=0;o[-x]=0;w[W-1+x]=q[W-1+x]=0;o[W-1+x]=0;}};
-    for(int y=y0-B;y<y0+B;y++)zagr(y);
+        for(x=0;x<4;x++){w[x]=q[x]=o[x]=0;w[W-1-x]=q[W-1-x]=o[W-1-x]=0;} for(x=1;x<=16;x++){w[-x]=q[-x]=o[-x]=0;w[W-1+x]=q[W-1+x]=o[W-1+x]=0;}};
+    for(int y=y0-rb;y<y0+rb;y++)zagr(y);
+    #define LD(u) _mm256_loadu_ps(u)
+    #define AD(u,v) _mm256_add_ps(u,v)
+    __m256 kV[2][4],kV2[2][4],kH[2][4],kH2[2][4]; for(int k=0;k<2;k++)for(int m=0;m<4;m++){kV[k][m]=_mm256_set1_ps(kv[7*k+m]);kV2[k][m]=_mm256_set1_ps(kv2[7*k+m]);kH[k][m]=_mm256_set1_ps(kh[7*k+m]);kH2[k][m]=_mm256_set1_ps(kh2[7*k+m]);}
     for(int y=y0;y<y1;y++){
-        zagr(y+B); auto I=[&](int d){return (((y+d)%NR)+NR)%NR;}; f32*sw=t[0],*sr=t[1]; const f32*w9[9],*q9[9]; const uint8_t*o9[9]; for(int d=-4;d<=4;d++){int i=I(d); w9[d+4]=wr[i]; q9[d+4]=wy[i]; o9[d+4]=ok[i];}
-        for(int x=-8;x<W+8;x++){sw[x]=w9[0][x]+w9[1][x]+w9[2][x]+w9[3][x]+w9[4][x]+w9[5][x]+w9[6][x]+w9[7][x]+w9[8][x]; sr[x]=q9[0][x]+q9[1][x]+q9[2][x]+q9[3][x]+q9[4][x]+q9[5][x]+q9[6][x]+q9[7][x]+q9[8][x];}
-        uint8_t*n9=s9.data()+8,*n3=s3.data()+8; for(int x=-8;x<W+8;x++){n9[x]=o9[0][x]+o9[1][x]+o9[2][x]+o9[3][x]+o9[4][x]+o9[5][x]+o9[6][x]+o9[7][x]+o9[8][x]; n3[x]=o9[3][x]+o9[4][x]+o9[5][x];}
-        for(int k=0;k<2;k++){const f32*v=kv+7*k,*v2=kv2+7*k; f32*a1=t[2+k],*a2=t[4+k],*a3=t[6+k]; for(int x=-8;x<W+8;x++){a1[x]=v[0]*w9[1][x]+v[1]*w9[2][x]+v[2]*w9[3][x]+v[3]*w9[4][x]+v[4]*w9[5][x]+v[5]*w9[6][x]+v[6]*w9[7][x]; a2[x]=v[0]*q9[1][x]+v[1]*q9[2][x]+v[2]*q9[3][x]+v[3]*q9[4][x]+v[4]*q9[5][x]+v[5]*q9[6][x]+v[6]*q9[7][x]; a3[x]=v2[0]*w9[1][x]+v2[1]*w9[2][x]+v2[2]*w9[3][x]+v2[3]*w9[4][x]+v2[4]*w9[5][x]+v2[5]*w9[6][x]+v2[6]*w9[7][x];}}
-        f32*wP=t[8],*wq=t[9],*wPP=t[10]; for(int x=0;x<W;x++){wP[x]=0;wq[x]=0;wPP[x]=0;}
-        for(int k=0;k<2;k++){const f32*h=kh+7*k,*h2=kh2+7*k,*a1=t[2+k],*a2=t[4+k],*a3=t[6+k]; for(int x=0;x<W;x++){wP[x]+=h[0]*a1[x-3]+h[1]*a1[x-2]+h[2]*a1[x-1]+h[3]*a1[x]+h[4]*a1[x+1]+h[5]*a1[x+2]+h[6]*a1[x+3]; wq[x]+=h[0]*a2[x-3]+h[1]*a2[x-2]+h[2]*a2[x-1]+h[3]*a2[x]+h[4]*a2[x+1]+h[5]*a2[x+2]+h[6]*a2[x+3]; wPP[x]+=h2[0]*a3[x-3]+h2[1]*a3[x-2]+h2[2]*a3[x-1]+h2[3]*a3[x]+h2[4]*a3[x+1]+h2[5]*a3[x+2]+h2[6]*a3[x+3];}}
-        f32*Sw=t[11],*Sr=t[12]; for(int x=0;x<W;x++){Sw[x]=sw[x-4]+sw[x-3]+sw[x-2]+sw[x-1]+sw[x]+sw[x+1]+sw[x+2]+sw[x+3]+sw[x+4]; Sr[x]=sr[x-4]+sr[x-3]+sr[x-2]+sr[x-1]+sr[x]+sr[x+1]+sr[x+2]+sr[x+3]+sr[x+4];}
+        zagr(y+rb); auto I=[&](int d){return (((y+d)%NR)+NR)%NR;}; const f32*w9[40],*q9[40],*o9[40]; for(int d=-rb;d<=rb;d++){int i=I(d); w9[d+rb]=wr[i]; q9[d+rb]=wy[i]; o9[d+rb]=ok[i];} f32*sw=t[0],*sr=t[1],*n9=t[8],*n3=t[9];
+        for(int x=-16;x<W+16;x+=8){
+            __m256 w1=AD(LD(w9[rb-3]+x),LD(w9[rb+3]+x)),w2=AD(LD(w9[rb-2]+x),LD(w9[rb+2]+x)),w3=AD(LD(w9[rb-1]+x),LD(w9[rb+1]+x)),w4=LD(w9[rb]+x),q1=AD(LD(q9[rb-3]+x),LD(q9[rb+3]+x)),q2=AD(LD(q9[rb-2]+x),LD(q9[rb+2]+x)),q3=AD(LD(q9[rb-1]+x),LD(q9[rb+1]+x)),q4=LD(q9[rb]+x); __m256 a_=AD(AD(w1,w2),AD(w3,w4)),b_=AD(AD(q1,q2),AD(q3,q4)),c3=AD(AD(LD(o9[rb-1]+x),LD(o9[rb+1]+x)),LD(o9[rb]+x)),c_=AD(c3,AD(AD(LD(o9[rb-2]+x),LD(o9[rb+2]+x)),AD(LD(o9[rb-3]+x),LD(o9[rb+3]+x))));
+            for(int d=4;d<=rb;d++){a_=AD(a_,AD(LD(w9[rb-d]+x),LD(w9[rb+d]+x))); b_=AD(b_,AD(LD(q9[rb-d]+x),LD(q9[rb+d]+x))); c_=AD(c_,AD(LD(o9[rb-d]+x),LD(o9[rb+d]+x)));} _mm256_storeu_ps(sw+x,a_); _mm256_storeu_ps(sr+x,b_); _mm256_storeu_ps(n9+x,c_); _mm256_storeu_ps(n3+x,c3);
+            for(int k=0;k<2;k++){_mm256_storeu_ps(t[2+k]+x,_mm256_fmadd_ps(kV[k][0],w1,_mm256_fmadd_ps(kV[k][1],w2,_mm256_fmadd_ps(kV[k][2],w3,_mm256_mul_ps(kV[k][3],w4))))); _mm256_storeu_ps(t[4+k]+x,_mm256_fmadd_ps(kV[k][0],q1,_mm256_fmadd_ps(kV[k][1],q2,_mm256_fmadd_ps(kV[k][2],q3,_mm256_mul_ps(kV[k][3],q4))))); _mm256_storeu_ps(t[6+k]+x,_mm256_fmadd_ps(kV2[k][0],w1,_mm256_fmadd_ps(kV2[k][1],w2,_mm256_fmadd_ps(kV2[k][2],w3,_mm256_mul_ps(kV2[k][3],w4)))));}}
         f32*oa=a+(int64_t)(y-y0)*W,*oi=iw+(int64_t)(y-y0)*W;
-        for(int x=0;x<W;x++){int n=n9[x-4]+n9[x-3]+n9[x-2]+n9[x-1]+n9[x]+n9[x+1]+n9[x+2]+n9[x+3]+n9[x+4],c=n3[x-1]+n3[x]+n3[x+1]; f32 det=Sw[x]*wPP[x]-wP[x]*wP[x]; int g=(n>56)&(c>=8)&(det>1e-30f); f32 dd=g?det:1.f; oa[x]=g?(Sw[x]*wq[x]-wP[x]*Sr[x])/dd:0.f; oi[x]=g?std::sqrt(dd/std::max(Sw[x],1e-30f)):0.f;}
+        auto gor=[&](const f32*z,const __m256*h,int x){return _mm256_fmadd_ps(h[0],AD(LD(z+x-3),LD(z+x+3)),_mm256_fmadd_ps(h[1],AD(LD(z+x-2),LD(z+x+2)),_mm256_fmadd_ps(h[2],AD(LD(z+x-1),LD(z+x+1)),_mm256_mul_ps(h[3],LD(z+x)))));};
+        auto kvad=[&](const f32*z,int x){__m256 u=AD(LD(z+x),AD(LD(z+x-1),LD(z+x+1))); for(int d=2;d<=rb;d++)u=AD(u,AD(LD(z+x-d),LD(z+x+d))); return u;};
+        f32 h1[8],h2[8];
+        for(int x=0;x<W;x+=8){
+            __m256 wP=AD(gor(t[2],kH[0],x),gor(t[3],kH[1],x)),wq=AD(gor(t[4],kH[0],x),gor(t[5],kH[1],x)),wPP=AD(gor(t[6],kH2[0],x),gor(t[7],kH2[1],x)),Sw=kvad(sw,x),Sr=kvad(sr,x),n_=kvad(n9,x),c=AD(AD(LD(n3+x-1),LD(n3+x+1)),LD(n3+x));
+            __m256 det=_mm256_fmsub_ps(Sw,wPP,_mm256_mul_ps(wP,wP)),g=_mm256_and_ps(_mm256_and_ps(_mm256_cmp_ps(n_,_mm256_set1_ps(nmin),_CMP_GT_OQ),_mm256_cmp_ps(c,_mm256_set1_ps(7.5f),_CMP_GT_OQ)),_mm256_cmp_ps(det,_mm256_set1_ps(1e-30f),_CMP_GT_OQ)),dd=_mm256_blendv_ps(_mm256_set1_ps(1.f),det,g);
+            __m256 ra=_mm256_and_ps(g,_mm256_div_ps(_mm256_fmsub_ps(Sw,wq,_mm256_mul_ps(wP,Sr)),dd)),ri=_mm256_and_ps(g,_mm256_sqrt_ps(_mm256_div_ps(dd,_mm256_max_ps(Sw,_mm256_set1_ps(1e-30f)))));
+            if(x+8<=W){_mm256_storeu_ps(oa+x,ra);_mm256_storeu_ps(oi+x,ri);}else{_mm256_storeu_ps(h1,ra);_mm256_storeu_ps(h2,ri);for(int k=0;x+k<W;k++){oa[x+k]=h1[k];oi[x+k]=h2[k];}}
+        }
     }
 }
 // dobavit' kadr v summy epohi: A - s obrezkoj 6, U - s obrezkoj 90, Bv - vesa, M - schet

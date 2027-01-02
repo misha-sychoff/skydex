@@ -10,8 +10,8 @@ PLOHO=1|2|4|8|16|32|64|256|8192; MYAGKO=128|512|1024|2048|16384
 LB=ctypes.CDLL(os.path.join(T_,'nebo.so')); c_=ctypes; VP=c_.c_void_p; I_=c_.c_int; L_=c_.c_int64; F_=c_.c_float
 LB.dekod.argtypes=[VP,L_,L_,L_,I_,VP,L_,L_,L_,I_,I_,I_,I_,I_,I_,F_,F_,I_,I_,I_,VP,VP,VP]; LB.dekod.restype=I_
 LB.kletki.argtypes=[VP,I_,I_,I_,I_,I_,VP,VP]; LB.vychest.argtypes=[VP,I_,I_,VP,I_,I_,F_]; LB.mediany.argtypes=[VP,I_,I_,I_,VP,I_,VP]; LB.stopka.argtypes=[VP,I_,I_,VP,I_,VP,I_,I_,VP,VP,VP,VP]
-LB.sid_yark.argtypes=[VP,VP,I_,I_,I_,VP,I_,VP,VP,I_,VP,I_,VP,I_,I_,VP,VP,VP,VP,VP,VP,VP,VP,F_,F_]; LB.sid_bled.argtypes=[VP,VP,I_,I_,I_,VP,VP,VP,I_,VP,I_,I_,VP,VP,VP,VP]
-LB.psfkadr.argtypes=[VP,VP,I_,I_,VP,VP,VP,VP,I_,I_,VP,VP]; LB.v_epohu.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.okna.argtypes=[VP,VP,VP,VP,I_,I_,I_,VP,VP,I_,VP,F_,F_,I_,I_,VP,VP,VP,VP,VP,VP]; LB.okna.restype=I_
+LB.sid_yark.argtypes=[VP,VP,I_,I_,I_,VP,I_,VP,VP,I_,VP,I_,VP,I_,I_,VP,VP,VP,VP,VP,VP,VP,VP,F_,F_]; LB.sid_yark.restype=I_; LB.sid_bled.argtypes=[VP,VP,I_,I_,I_,VP,VP,VP,I_,VP,I_,I_,VP,VP,VP,VP]
+LB.psfkadr.argtypes=[VP,VP,I_,I_,VP,VP,VP,VP,I_,I_,I_,VP,VP]; LB.v_epohu.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.okna.argtypes=[VP,VP,VP,VP,I_,I_,I_,VP,VP,I_,VP,F_,F_,I_,I_,VP,VP,VP,VP,VP,VP]; LB.okna.restype=I_
 LB.v_noch.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.piki_noch.argtypes=[VP,VP,VP,VP,I_,I_,VP,F_,F_,F_,I_,I_,VP,VP,VP,VP]; LB.piki_noch.restype=I_
 def p(a): return a.ctypes.data
 def sm(a,*i): return a.ctypes.data+int(np.ravel_multi_index(i+(0,)*(a.ndim-len(i)),a.shape))*a.itemsize
@@ -57,17 +57,18 @@ def kadr(u,g=4,ri=None,rm=None):
         if r: return None,f'dekod {r}'
         ok=float((X>BADT).mean())
         if ok<.03: return None,'pusto'
-        ky,kx=max(1,gy//48),max(1,gx//48); gm=np.empty((ky,kx),np.float32); gs=gm.copy(); LB.kletki(p(X),gy,gx,ky,kx,2,p(gm),p(gs)); k_=gm>BADT
+        ky,kx=max(1,gy//RZ[g]['kl']),max(1,gx//RZ[g]['kl']); gm=np.empty((ky,kx),np.float32); gs=gm.copy(); LB.kletki(p(X),gy,gx,ky,kx,RZ[g]['sh'],p(gm),p(gs)); k_=gm>BADT
         if not k_.any(): return None,'net fona'
         for A in (gm,gs): A[~k_]=np.median(A[k_])
         gm=np.ascontiguousarray(median_filter(gm,3)); gs=np.ascontiguousarray(median_filter(gs,3)); h=lambda k,d=0.: float(H.get(k,d)); k=10**(-.4*(h('FPA.ZP')-23.9))/h('EXPTIME'); LB.vychest(p(X),gy,gx,p(gm),ky,kx,k); gs*=k
         if not np.isfinite(k) or not (gs>0).all(): return None,'shum'
         return (X,F,gs),dict(f=re.search(r'\.wrp\.([grizy])\.',u).group(1),mjd=h('MJD-OBS'),exp=h('EXPTIME'),zp=h('FPA.ZP'),see=h('CHIP.SEEING')*.25,k=k,gain=h('CELL.GAIN'),ok=ok,fon=float(np.median(gm)),am=h('AIRMASS'),pa=h('FPA.POSANGLE'),crval=(h('CRVAL1'),h('CRVAL2')),crpix=(h('CRPIX1'),h('CRPIX2')),n=(ny,nx),reg=H.get('FPA.COMMENT','')[:40],im=u.split('/')[-1],mb=(len(ri)+len(rm))/1e6)
     except Exception as e: return None,repr(e)[:80]
+RZ={4:dict(rb=4,ap=7,f5=5,t7=7,tp=3,ty=15,kl=48,sh=2),3:dict(rb=5,ap=9,f5=7,t7=9,tp=5,ty=21,kl=64,sh=3),2:dict(rb=7,ap=13,f5=9,t7=13,tp=5,ty=31,kl=96,sh=5)}
 def moffat1(fw,dx,dy,n,be=3.):
     a=fw/2/np.sqrt(2**(1/be)-1); o=5; v=(np.arange(n*o)+.5)/o-n//2-.5; X,Y=np.meshgrid(v,v); return ((1+((X-dx)**2+(Y-dy)**2)/a**2)**-be).reshape(n,o,n,o).mean((1,3))
 def psf7(fw): q=moffat1(fw,0,0,7); return q/q.sum()
-def rang2(P): u,s,v=np.linalg.svd(P); return (u[:,:2]*s[:2]).T.astype(np.float32).copy(),v[:2].astype(np.float32).copy()
+def rang2(P): u,s,v=np.linalg.svd(P); a=(u[:,:2]*s[:2]).T; b=v[:2]; return ((a+a[:,::-1])/2).astype(np.float32).copy(),((b+b[:,::-1])/2).astype(np.float32).copy()  # simmetrichnye
 SDV=[(a*.2,b*.2) for a in range(-4,5) for b in range(-4,5)]; PK={}
 def setka(fw,n=11):
     k=round(fw*50)
@@ -101,7 +102,7 @@ def mesta(kad,H,W,g):
 class Kusok:
     """odin kusok neba v pamyati"""
     def __init__(s,y,g=4,pot=8,U=None):
-        t0=time.time(); s.y=y; s.g=g; U=spisok(y['c'],y['s']) if U is None else U; s.osh=[]; s.kad=[]; s.Y=None; zamok=threading.Lock(); q=queue.Queue(); [q.put(u) for u in U]; n=len(U); GS=[]
+        t0=time.time(); s.y=y; s.g=g; s.z=RZ[g]; U=spisok(y['c'],y['s']) if U is None else U; s.osh=[]; s.kad=[]; s.Y=None; zamok=threading.Lock(); q=queue.Queue(); [q.put(u) for u in U]; n=len(U); GS=[]
         def rab():
             while True:
                 try: u=q.get_nowait()
@@ -123,21 +124,21 @@ class Kusok:
     def sgr(s,i,y,x):
         G=s.gs[i]; fy=np.clip((y+.5)*s.ky/s.H-.5,0,s.ky-1); fx=np.clip((x+.5)*s.kx/s.W-.5,0,s.kx-1); j=np.minimum(fy.astype(int),max(s.ky-2,0)); k=np.minimum(fx.astype(int),max(s.kx-2,0)); fy=fy-j; fx=fx-k; j1=np.minimum(j+1,s.ky-1); k1=np.minimum(k+1,s.kx-1); return (G[j,k]*(1-fx)+G[j,k1]*fx)*(1-fy)+(G[j1,k]*(1-fx)+G[j1,k1]*fx)*fy
     def kalib(s):
-        d=np.arange(-3,4)
+        ap=s.z['ap']; d=np.arange(-(ap//2),ap//2+1)
         for c in range(5):
             I=np.flatnonzero(s.b==c)
             if not len(I): continue
-            M=s.med[c]; B7=uniform_filter(M,7)*49; g0=np.median(s.gs[I])*.5; j=(M==maximum_filter(M,7))&(B7>60*7*g0)&(B7<2e4); j[:4]=j[-4:]=False; j[:,:4]=j[:,-4:]=False; y,x=np.nonzero(j)
+            M=s.med[c]; B7=uniform_filter(M,ap)*ap**2; g0=np.median(s.gs[I])*.5; j=(M==maximum_filter(M,ap))&(B7>60*ap*g0)&(B7<2e4); j[:9]=j[-9:]=False; j[:,:9]=j[:,-9:]=False; y,x=np.nonzero(j)
             if len(y)>3000: k=np.random.default_rng(1).choice(len(y),3000,replace=False); y,x=y[k],x[k]
             if len(y)<12: continue
             b7=B7[y,x]
             for i in I:
-                a=s.Y[i][y[:,None,None]+d[:,None],x[:,None,None]+d]; ok=(a>BADT).all((1,2))&(b7>60*7*s.sgr(i,y,x))
+                a=s.Y[i][y[:,None,None]+d[:,None],x[:,None,None]+d]; ok=(a>BADT).all((1,2))&(b7>60*ap*s.sgr(i,y,x))
                 if ok.sum()<12: continue
                 q=float(np.clip(1/np.clip(np.median(a[ok].sum((1,2))/b7[ok]),.3,3.),.3,3.)); Yi=s.Y[i]; m=Yi>BADT; np.multiply(Yi,np.float32(q),out=Yi,where=m); s.gs[i]*=q; s.gk[i]*=q; s.kad[i]['c']=q
     def razlozhit(s,K=12,np_=14000,it_=9,seed=0):
-        H,W,N=s.H,s.W,s.N; K=min(K,max(2,N//8)); s.K=K; est=np.array(s.nb)>0; T=np.where(s.S0>0,s.S1/np.maximum(s.S0,1e-12),0.).astype(np.float32); sb=np.array([1/np.sqrt(np.median(s.S0[c][::3,::3][s.S0[c][::3,::3]>0])) if est[c] and (s.S0[c][::3,::3]>0).any() else 1e9 for c in range(5)]); wb=np.where(est&(sb<1e8),1/sb**2,0.); Tr=np.tensordot((wb/wb.sum()).astype(np.float32),T,(0,0)).astype(np.float32); srn=1/np.sqrt(wb.sum()); den=uniform_filter(np.maximum(Tr,0),5,mode='constant'); cb=np.empty_like(T)
-        for c in range(5): cb[c]=np.where(den>srn*.8,np.clip(uniform_filter(np.maximum(T[c],0),5,mode='constant')/np.maximum(den,srn*.5),.02,8),1.)
+        H,W,N=s.H,s.W,s.N; K=min(K,max(2,N//8)); s.K=K; est=np.array(s.nb)>0; T=np.where(s.S0>0,s.S1/np.maximum(s.S0,1e-12),0.).astype(np.float32); sb=np.array([1/np.sqrt(np.median(s.S0[c][::3,::3][s.S0[c][::3,::3]>0])) if est[c] and (s.S0[c][::3,::3]>0).any() else 1e9 for c in range(5)]); wb=np.where(est&(sb<1e8),1/sb**2,0.); Tr=np.tensordot((wb/wb.sum()).astype(np.float32),T,(0,0)).astype(np.float32); srn=1/np.sqrt(wb.sum()); den=uniform_filter(np.maximum(Tr,0),s.z['f5'],mode='constant'); cb=np.empty_like(T)
+        for c in range(5): cb[c]=np.where(den>srn*.8,np.clip(uniform_filter(np.maximum(T[c],0),s.z['f5'],mode='constant')/np.maximum(den,srn*.5),.02,8),1.)
         g=np.array([np.median(G) for G in s.gs],np.float32); s.g_=g; gb=np.array([np.median(g[s.b==c]) if est[c] else 1e9 for c in range(5)],np.float32); sn=(T/gb[:,None,None]>12).sum(0); j=np.flatnonzero(((sn>=min(3,int(est.sum())))&(Tr<8000)).ravel()); rng=np.random.default_rng(seed); j=np.sort(rng.choice(j,min(np_,len(j)),replace=False)); s.nj=len(j); onb=np.zeros((N,5)); onb[np.arange(N),s.b]=1; yy,xx=j//W,j%W
         if len(j)>200:
             Y=np.stack([s.Y[i].ravel()[j] for i in range(N)]).astype(np.float64); ok=Y>BADT; sg=np.stack([s.sgr(i,yy,xx) for i in range(N)]); tb=T.reshape(5,-1)[:,j][s.b]; tr=np.maximum(Tr.ravel()[j],1e-3); m=cb.reshape(5,-1)[:,j][s.b]*tr; D=np.where(ok,(Y-tb)/m,0.); V=sg**2+np.maximum(tb,0)*s.gk[:,None]; Wt=np.where(ok&(np.abs(D)<.7),1/(V/m**2+1e-4),0.)
@@ -151,20 +152,21 @@ class Kusok:
                 RR=(R[:,:,None]*R[:,None,:]).reshape(len(R),-1); Mt=(Wt@RR).reshape(N,K,K)+1e-3*np.eye(K)*(Wt.sum(1).mean()*(R**2).mean()); A=nor(np.linalg.solve(Mt,((Wt*E)@R)[:,:,None])[:,:,0])
             s.tau=np.sqrt((px(A)[:,5:]**2).mean(0)).astype(np.float32); s.A=np.ascontiguousarray(A.astype(np.float32))
         else: s.tau=np.zeros(K,np.float32)+1e-6; s.A=np.zeros((N,K),np.float32)
-        s.T,s.Tr,s.cb,s.sb=T,Tr,cb,sb; tm=maximum_filter(np.maximum(Tr,0),5); gm=float(np.median(g)); s.gmed=gm; yk=tm>1.1*float(np.median(gb[est])); s.dyark=float(yk.mean()); idx=np.flatnonzero(yk.ravel()).astype(np.int32); s.S=np.empty((N,H,W),np.uint16); yk8=np.ascontiguousarray(yk.astype(np.uint8)); ns=int(s.sez.max())+1; eps=1e-6/gm**2
-        LB.sid_yark(p(s.Y),p(s.S),N,H,W,p(idx),len(idx),p(s.b),p(s.sez),ns,p(s.A),K,p(s.gs),s.ky,s.kx,p(s.c1),p(s.gk),p(T),p(s.med),p(cb),p(tm),p(Tr),p(s.tau),gm,eps); LB.sid_bled(p(s.Y),p(s.S),N,H,W,p(yk8),p(s.b),p(s.sez),ns,p(s.gs),s.ky,s.kx,p(s.c1),p(s.gk),p(T),p(s.med))
+        s.T,s.Tr,s.cb,s.sb=T,Tr,cb,sb; tm=maximum_filter(np.maximum(Tr,0),s.z['f5']); gm=float(np.median(g)); s.gmed=gm; yk=tm>1.1*float(np.median(gb[est])); s.dyark=float(yk.mean()); idx=np.flatnonzero(yk.ravel()).astype(np.int32); s.S=np.empty((N,H,W),np.uint16); yk8=np.ascontiguousarray(yk.astype(np.uint8)); ns=int(s.sez.max())+1; eps=1e-6/gm**2
+        r_=LB.sid_yark(p(s.Y),p(s.S),N,H,W,p(idx),len(idx),p(s.b),p(s.sez),ns,p(s.A),K,p(s.gs),s.ky,s.kx,p(s.c1),p(s.gk),p(T),p(s.med),p(cb),p(tm),p(Tr),p(s.tau),gm,eps); assert r_==0,'K'; LB.sid_bled(p(s.Y),p(s.S),N,H,W,p(yk8),p(s.b),p(s.sez),ns,p(s.gs),s.ky,s.kx,p(s.c1),p(s.gk),p(T),p(s.med))
     def shtamp(s,I,y,x,r):
         d=np.arange(-r,r+1); Yg=(y[:,None,None]+d[:,None]); Xg=(x[:,None,None]+d); ii=np.asarray(I)[:,None,None,None]; R=s.Y[ii,Yg[None],Xg[None]]; S=s.S[ii,Yg[None],Xg[None]].view(np.float16).astype(np.float32); return R,S,R>BADT,Yg,Xg
     def lokalno(s,I,y,x,R=None,S=None,ok=None):
         """to zhe, chto psfkadr, no tol'ko v nuzhnyh mestah: potok i obratnaya oshibka [kadry, mesta]"""
-        if R is None: R,S,ok,_,_=s.shtamp(I,y,x,4)
-        else: R,S,ok=R[...,1:10,1:10],S[...,1:10,1:10],ok[...,1:10,1:10]
-        d=np.arange(-4,5); yy=(y[:,None]+d); xx=(x[:,None]+d); kr=((yy>=4)&(yy<s.H-4))[:,:,None]&((xx>=4)&(xx<s.W-4))[:,None,:]; ok=ok&kr[None]; w=np.where(ok,1/np.maximum(S,1e-6)**2,0.).astype(np.float64); r=np.where(ok,R,0.); P=np.zeros((len(I),9,9)); P[:,1:8,1:8]=np.stack([psf7(s.see[i]) for i in I]); sw=w.sum((2,3)); sr=(w*r).sum((2,3)); P=P[:,None]; wP=(w*P).sum((2,3)); wPP=(w*P*P).sum((2,3)); wq=(w*r*P).sum((2,3)); det=sw*wPP-wP**2; n=ok.sum((2,3)); c=ok[:,:,3:6,3:6].sum((2,3)); g=(n>56)&(c>=8)&(det>1e-30); dd=np.where(g,det,1.); return np.where(g,(sw*wq-wP*sr)/dd,0.),np.where(g,np.sqrt(dd/np.maximum(sw,1e-30)),0.)*s.ic[np.asarray(I)][:,None]
+        r=s.z['rb']; n_=2*r+1
+        if R is None or R.shape[-1]<n_: R,S,ok,_,_=s.shtamp(I,y,x,r)
+        else: k=(R.shape[-1]-n_)//2; c=slice(k,k+n_); R,S,ok=R[...,c,c],S[...,c,c],ok[...,c,c]
+        d=np.arange(-r,r+1); yy=(y[:,None]+d); xx=(x[:,None]+d); kr=((yy>=4)&(yy<s.H-4))[:,:,None]&((xx>=4)&(xx<s.W-4))[:,None,:]; ok=ok&kr[None]; w=np.where(ok,1/np.maximum(S,1e-6)**2,0.).astype(np.float64); R=np.where(ok,R,0.); P=np.zeros((len(I),n_,n_)); P[:,r-3:r+4,r-3:r+4]=np.stack([psf7(s.see[i]) for i in I]); sw=w.sum((2,3)); sr=(w*R).sum((2,3)); P=P[:,None]; wP=(w*P).sum((2,3)); wPP=(w*P*P).sum((2,3)); wq=(w*R*P).sum((2,3)); det=sw*wPP-wP**2; n=ok.sum((2,3)); c=ok[:,:,r-1:r+2,r-1:r+2].sum((2,3)); g=(n>.6925*n_*n_)&(c>=8)&(det>1e-30); dd=np.where(g,det,1.); return np.where(g,(sw*wq-wP*sr)/dd,0.),np.where(g,np.sqrt(dd/np.maximum(sw,1e-30)),0.)*s.ic[np.asarray(I)][:,None]
     def poisk(s,por=7.,mk=3000):
-        H,W=s.H,s.W; sr=s.sb; sn=np.where((np.array(s.nb)>0)[:,None,None],s.T/np.float32(sr)[:,None,None],-9).max(0); s.Tp=maximum_filter(sn,3); s.Ty=uniform_filter(sn,15,mode='constant'); Tr7=np.ascontiguousarray(maximum_filter(np.maximum(s.Tr,0),7)); KR={}; s.ic=np.ones(s.N,np.float32); blk=128; a=np.empty((blk,W),np.float32); iw=np.empty((blk,W),np.float32); tem=s.Tr<1.5*s.gmed; out=[]
+        H,W=s.H,s.W; sr=s.sb; sn=np.where((np.array(s.nb)>0)[:,None,None],s.T/np.float32(sr)[:,None,None],-9).max(0); s.Tp=maximum_filter(sn,s.z['tp']); s.Ty=uniform_filter(sn,s.z['ty'],mode='constant'); Tr7=np.ascontiguousarray(maximum_filter(np.maximum(s.Tr,0),s.z['t7'])); rb=s.z['rb']; KR={}; s.ic=np.ones(s.N,np.float32); blk=128; a=np.empty((blk,W),np.float32); iw=np.empty((blk,W),np.float32); tem=s.Tr<1.5*s.gmed; out=[]
         for i in range(s.N):
             P=psf7(s.see[i]); KR[i]=rang2(P)+rang2(P*P); z=[]
-            for y0 in range(20,H-40,max(1,(H-60)//8)): LB.psfkadr(sm(s.Y,i),sm(s.S,i),H,W,*[p(k) for k in KR[i]],y0,y0+10,p(a),p(iw)); q=(a[:10]*iw[:10])[(iw[:10]>0)&tem[y0:y0+10]]; z.append(q[::3])
+            for y0 in range(20,H-40,max(1,(H-60)//8)): LB.psfkadr(sm(s.Y,i),sm(s.S,i),H,W,*[p(k) for k in KR[i]],y0,y0+10,rb,p(a),p(iw)); q=(a[:10]*iw[:10])[(iw[:10]>0)&tem[y0:y0+10]]; z.append(q[::3])
             z=np.concatenate(z); s.ic[i]=1/max(float(1.4826*np.median(np.abs(z))),.9) if len(z)>1000 else 1.
         No=[np.empty((H,W),np.float32) for _ in range(4)]; s.noch=[]
         def konec(J):
@@ -180,7 +182,7 @@ class Kusok:
                 if par and not J: No[0][:]=0; No[1][:]=0; No[2][:]=1e9; No[3][:]=0
                 if not (par or mnogo): continue
                 for y0 in range(0,H,blk):
-                    y1=min(H,y0+blk); LB.psfkadr(sm(s.Y,i),sm(s.S,i),H,W,*[p(k) for k in KR[i]],y0,y1,p(a),p(iw)); nn=(y1-y0)*W
+                    y1=min(H,y0+blk); LB.psfkadr(sm(s.Y,i),sm(s.S,i),H,W,*[p(k) for k in KR[i]],y0,y1,rb,p(a),p(iw)); nn=(y1-y0)*W
                     if mnogo: LB.v_epohu(p(a),p(iw),float(s.ic[i]),nn,*[sm(M,m,int(ep[n_]),y0) for m in range(4)])
                     if par: LB.v_noch(p(a),p(iw),float(s.ic[i]),nn,*[sm(q,y0) for q in No])
                 if par: J.append(int(i))
@@ -300,19 +302,19 @@ def obrabot(y,vyh,g=4,vlozh=True,pot=8,K=12,U=None,tiho=True):
     meta=dict(nm=nm,y=y,N=s.N,K=s.K,g=g,nc0=s.nc0,cpu=1,yark=round(s.dyark,3),osh=len([1 for o in s.osh if o[1]!='pusto']),osh_=[o for o in s.osh if o[1]!='pusto'][:20],gr=[round(float(q),3) for q in s.g_],nn=[(round(float(s.t[q[0]].min()),2),len(q[0]),q[1]) for q in s.noch],mb=round(s.mb),kad=[(round(k['mjd'],4),k['f'],int(g_),round(k['see'],2)) for k,g_ in zip(s.kad,s.gn)],im=[k['im'] for k in s.kad],kk=[float(k['k']*k.get('c',1.)) for k in s.kad],crval=s.kad[0]['crval'],crpix=s.kad[0]['crpix'],sez=[(round(float(s.t[s.sez==a].min()),1),round(float(s.t[s.sez==a].max()),1),int((s.sez==a).sum())) for a in range(s.sez.max()+1)],L=Lo,sek=[round(b-a,1) for a,b in zip(T[:-1],T[1:])])
     np.savez_compressed(vyh+'.ch.npz',meta=json.dumps(meta,default=float),LF=LF,LE=LE,**M_,**{'v_'+k:v for k,v in V.items()},**{'n_'+k:v for k,v in V1.items()}); os.replace(vyh+'.ch.npz',vyh); return meta,(len(V.get('y',[])),len(V1.get('y',[]))),s
 def rabotnik(a):
-    SP,pap,n0,n1,vl,pot,num=a; import random; t0=time.time(); k=0
+    SP,pap,n0,n1,vl,pot,num,g=a; import random; t0=time.time(); k=0
     for i in range(n0,n1):
         y=SP[i]; v=f"{pap}/{y['c']}_{y['s']:03d}.npz"
         if os.path.exists(v): continue
         try: os.close(os.open(v+'.zanyato',os.O_CREAT|os.O_EXCL))
         except FileExistsError: continue
-        try: m,n,s=obrabot(y,v,vlozh=bool(vl) and (sum(map(ord,y['c']))*7+y['s'])%vl==0,pot=pot); del s; k+=1; print(time.strftime('%H:%M:%S',time.gmtime()),num,m['nm'],'kadrov',m['N'],'osh',m['osh'],'yark',m['yark'],'pikov',m['nc0'],'kand',n,'sek',m['sek'],round(sum(m['sek'])),flush=True)
+        try: m,n,s=obrabot(y,v,g=g,vlozh=bool(vl) and (sum(map(ord,y['c']))*7+y['s'])%vl==0,pot=pot); del s; k+=1; print(time.strftime('%H:%M:%S',time.gmtime()),num,m['nm'],'kadrov',m['N'],'osh',m['osh'],'yark',m['yark'],'pikov',m['nc0'],'kand',n,'sek',m['sek'],round(sum(m['sek'])),flush=True)
         except Exception as e:
             import traceback; np.savez(v,osh=repr(e)[:200]); print('OSHIBKA',y,repr(e)[:200],traceback.format_exc()[-300:].replace('\n',' | '),flush=True)
 def main():
     import multiprocessing as mp
-    SP=json.load(open(sys.argv[1])); pap=sys.argv[2]; n0,n1,np_=map(int,sys.argv[3:6]); vl=int(sys.argv[6]) if len(sys.argv)>6 else 1; pot=int(sys.argv[7]) if len(sys.argv)>7 else 8; os.makedirs(pap,exist_ok=True)
-    P=[mp.get_context('fork').Process(target=rabotnik,args=((SP,pap,n0,min(n1,len(SP)),vl,pot,i),)) for i in range(np_)]
+    SP=json.load(open(sys.argv[1])); pap=sys.argv[2]; n0,n1,np_=map(int,sys.argv[3:6]); vl=int(sys.argv[6]) if len(sys.argv)>6 else 1; pot=int(sys.argv[7]) if len(sys.argv)>7 else 8; g=int(sys.argv[8]) if len(sys.argv)>8 else 4; os.makedirs(pap,exist_ok=True)
+    P=[mp.get_context('fork').Process(target=rabotnik,args=((SP,pap,n0,min(n1,len(SP)),vl,pot,i,g),)) for i in range(np_)]
     for q in P: q.start(); time.sleep(3)
     for q in P: q.join()
     print('KONEC',flush=True)
