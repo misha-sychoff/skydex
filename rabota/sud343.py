@@ -3,18 +3,25 @@
 import os
 for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS'): os.environ.setdefault(k,'1')
 import sys,json,glob,time,pickle,warnings,numpy as np,pandas as pd; warnings.filterwarnings('ignore'); sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import prizn343 as PZ
-KOL=['ra','de','y','x','S','Su','cn','mn','n','z3','cc','hi','hi0','dy','dx','fl','F','Ft','fo','so','T','Ty','pik','zn','a','t0','t1','vl']
+KOL=['gr','nok','ra','de','y','x','S','Su','cn','mn','n','z3','cc','hi','hi0','dy','dx','fl','F','Ft','fo','so','T','Ty','pik','zn','a','t0','t1','vl']
 NK=['ra','de','y','x','S','mz','cc','hi','hi0','dy','dx','fl','n','nv','F','sF','fo','so','fb','sb','fg','sg','fc','sc','zmx','zmn','T','Ty','ng','t','vl']
 def nprizn(W):
     e=lambda a,b: np.clip(W[a]/np.maximum(W[b],1e-9),-99,999); p=np.nan_to_num(W['p'][:,:4]); w=np.nan_to_num(W['e'][:,:4]); mx=np.where(w>0,p,-1e9).max(1); mn=np.where(w>0,p,1e9).min(1); nz=(w>0).sum(1); T=np.nan_to_num(W['Tb'])
     return np.stack([W['S'],W['mz'],W['cc'],W['hi'],W['hi0'],W['dy'],W['dx'],W['fl'],W['n'],W['nv'],e('F','sF'),e('fo','so'),e('fb','sb'),e('fg','sg'),e('fc','sc'),np.clip(W['zmx'],-50,99),np.clip(W['zmn'],-99,50),W['T'],W['Ty'],W['ng'],mn/np.maximum(mx,1e-6),nz,np.log10(np.maximum(W['F'],1e-3)),W['fo']/np.maximum(W['F'],1e-6),W['fb']/np.maximum(W['F'],1e-6),(W['sg']<W['F']/3).astype(float),(W['sc']<W['F']/3).astype(float),W['F']/np.maximum(T.max(1),.05*np.maximum(W['F'],1e-6)),W['hi0']/np.maximum(W['hi'],.1)],1).astype(np.float32)
+def gryaz(z,m,V):
+    """gryaznye nochi: skol'ko vspyshek odnoj nochi bylo v etom kuske v te zhe nochi, i skol'ko kandidatov delyat to zhe okno"""
+    K=m['kad']; mj=np.array([k[0] for k in K]); nv=np.zeros(len(K))
+    for t,_,n in m.get('nn',[]): nv[(mj>t-.02)&(mj<t+.6)]=n
+    f=np.nan_to_num(z['LF'].astype(np.float64),posinf=6e4,neginf=-6e4)*V['zn'][:,None]; w=z['LE'].astype(np.float64); win=(mj[None]>=V['t0'][:,None]-.01)&(mj[None]<=V['t1'][:,None]+.01); q=np.where(win,np.clip(f*w,0,30),0.)**2; sq=np.maximum(q.sum(1),1e-9); g=(q*np.log10(1+nv)[None]).sum(1)/sq; g30=(q*(nv>40)[None]).sum(1)/sq; mx=(win*nv[None]).max(1)
+    import collections
+    kl=list(zip(np.round(V['t0']).astype(int),np.round(V['t1']).astype(int),V['zn'].astype(int))); C=collections.Counter(k for k,v in zip(kl,V['vl']) if v<0); n=np.array([C[k] for k in kl]); return np.stack([g,g30,np.log10(1+mx),np.log10(1+n)],1)
 def odin(a):
     f,o=a; c=os.path.basename(f)[:-4]
     try:
         z=np.load(f)
         if 'meta' not in z.files: np.savez(o,pusto=1); return c,0
         m,V,X,im=PZ.prizn(z); W={k[2:]:z[k] for k in z.files if k.startswith('n_')}; n=len(V.get('y',[])); D={k:np.asarray(V[k]) for k in KOL if k in V} if n else {}; E={k:np.asarray(W[k]) for k in NK if k in W} if len(W.get('y',[])) else {}
-        if n: X=np.hstack([X,np.log10(np.maximum(V['Su'],1))[:,None]]).astype(np.float32); D['Tb']=V['Tb']
+        if n: G=gryaz(z,m,V); X=np.hstack([X,np.log10(np.maximum(V['Su'],1))[:,None],G]).astype(np.float32); D['Tb']=V['Tb']; D['gr']=G[:,1]; D['nok']=10**G[:,3]-1
         np.savez_compressed(o+'.ch.npz',X=X if n else np.zeros((0,1),np.float32),Xn=nprizn(W) if E else np.zeros((0,1),np.float32),pods=len(m['L'])>0,im=json.dumps(im),N=m['N'],**{'v_'+k:v for k,v in D.items()},**{'n_'+k:v for k,v in E.items()}); os.replace(o+'.ch.npz',o); return c,n
     except Exception as e: np.savez(o,osh=repr(e)[:200]); return c,repr(e)[:80]
 def chit(o):

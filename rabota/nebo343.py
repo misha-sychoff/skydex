@@ -20,11 +20,26 @@ def ses():
     if not hasattr(LOC,'s'): LOC.s=requests.Session(); LOC.s.headers['User-Agent']='python-requests (citizen astronomy research)'; LOC.s.mount('https://',requests.adapters.HTTPAdapter(pool_maxsize=2,max_retries=3))
     return LOC.s
 def vzyat(u,n=5):
+    """fajl celikom v bufer s zapasom 64 bajta; (bufer, dlina). pryamoe chtenie vdvoe deshevle requests"""
+    import http.client
     for k in range(n):
         try:
-            r=ses().get(B+u,timeout=90); r.raise_for_status()
-            if len(r.content)==int(r.headers['Content-Length']): return r.content
-        except Exception: pass
+            c=getattr(LOC,'c',None)
+            if c is None: c=LOC.c=http.client.HTTPSConnection('stpubdata.s3.us-east-1.amazonaws.com',timeout=90)
+            c.request('GET','/'+u,headers={'User-Agent':'python-requests (citizen astronomy research)'}); r=c.getresponse(); L=int(r.headers.get('Content-Length',0))
+            if r.status!=200: r.read(); raise IOError(r.status)
+            b=bytearray(L+64); m=memoryview(b); q=0
+            while q<L:
+                e=r.readinto(m[q:L])
+                if not e: break
+                q+=e
+            r.read(); m.release()
+            if q==L: return b,L
+            raise IOError('obryv')
+        except Exception:
+            try: LOC.c.close()
+            except Exception: pass
+            LOC.c=None
         time.sleep(.7+1.5*k)
     return None
 def spisok(c,s):
@@ -50,10 +65,10 @@ def kadr(u,g=4,ri=None,rm=None):
     ri=ri or vzyat(u); rm=rm or vzyat(u.replace('.fits','.mask.fits'))
     if ri is None or rm is None: return None,'set'
     try:
-        H,o=zagolovok(ri); M,om=zagolovok(rm); ny,nx,w,wm=int(H['NAXIS2']),int(H['ZNAXIS1']),int(H['NAXIS1']),int(M['NAXIS1'])
+        (ri,nri),(rm,nrm)=ri,rm; H,o=zagolovok(ri); M,om=zagolovok(rm); ny,nx,w,wm=int(H['NAXIS2']),int(H['ZNAXIS1']),int(H['NAXIS1']),int(M['NAXIS1'])
         if not(H['ZCMPTYPE']=='RICE_1' and int(H['ZTILE1'])==nx and M['ZCMPTYPE']=='GZIP_1' and int(M['ZNAXIS1'])==nx and int(M['NAXIS2'])==ny): return None,'szhatie'
-        gy,gx=ny//g,nx//g; X=np.empty((gy,gx),np.float32); V=np.empty((gy,gx),np.uint8); F=np.empty((gy,gx),np.uint8); a=np.frombuffer(ri+bytes(32),np.uint8); b=np.frombuffer(rm+bytes(32),np.uint8); z=lambda k,d: int(float(H.get(k,d)))
-        r=LB.dekod(p(a),len(ri),o,o+z('THEAP',w*ny),w,p(b),len(rm),om,om+int(float(M.get('THEAP',wm*ny))),wm,2 if int(M['ZBITPIX'])==16 else 1,int(float(M.get('BZERO',0))),ny,nx,z('ZBLANK',H.get('BLANK',-99999)),float(H.get('BSCALE',1)),float(H.get('BZERO',0)),g,PLOHO,MYAGKO,p(X),p(V),p(F))
+        gy,gx=ny//g,nx//g; X=np.empty((gy,gx),np.float32); V=np.empty((gy,gx),np.uint8); F=np.empty((gy,gx),np.uint8); a=np.frombuffer(ri,np.uint8); b=np.frombuffer(rm,np.uint8); z=lambda k,d: int(float(H.get(k,d)))
+        r=LB.dekod(p(a),nri,o,o+z('THEAP',w*ny),w,p(b),nrm,om,om+int(float(M.get('THEAP',wm*ny))),wm,2 if int(M['ZBITPIX'])==16 else 1,int(float(M.get('BZERO',0))),ny,nx,z('ZBLANK',H.get('BLANK',-99999)),float(H.get('BSCALE',1)),float(H.get('BZERO',0)),g,PLOHO,MYAGKO,p(X),p(V),p(F))
         if r: return None,f'dekod {r}'
         ok=float((X>BADT).mean())
         if ok<.03: return None,'pusto'
@@ -62,7 +77,7 @@ def kadr(u,g=4,ri=None,rm=None):
         for A in (gm,gs): A[~k_]=np.median(A[k_])
         gm=np.ascontiguousarray(median_filter(gm,3)); gs=np.ascontiguousarray(median_filter(gs,3)); h=lambda k,d=0.: float(H.get(k,d)); k=10**(-.4*(h('FPA.ZP')-23.9))/h('EXPTIME'); LB.vychest(p(X),gy,gx,p(gm),ky,kx,k); gs*=k
         if not np.isfinite(k) or not (gs>0).all(): return None,'shum'
-        return (X,F,gs),dict(f=re.search(r'\.wrp\.([grizy])\.',u).group(1),mjd=h('MJD-OBS'),exp=h('EXPTIME'),zp=h('FPA.ZP'),see=h('CHIP.SEEING')*.25,k=k,gain=h('CELL.GAIN'),ok=ok,fon=float(np.median(gm)),am=h('AIRMASS'),pa=h('FPA.POSANGLE'),crval=(h('CRVAL1'),h('CRVAL2')),crpix=(h('CRPIX1'),h('CRPIX2')),n=(ny,nx),reg=H.get('FPA.COMMENT','')[:40],im=u.split('/')[-1],mb=(len(ri)+len(rm))/1e6)
+        return (X,F,gs),dict(f=re.search(r'\.wrp\.([grizy])\.',u).group(1),mjd=h('MJD-OBS'),exp=h('EXPTIME'),zp=h('FPA.ZP'),see=h('CHIP.SEEING')*.25,k=k,gain=h('CELL.GAIN'),ok=ok,fon=float(np.median(gm)),am=h('AIRMASS'),pa=h('FPA.POSANGLE'),crval=(h('CRVAL1'),h('CRVAL2')),crpix=(h('CRPIX1'),h('CRPIX2')),n=(ny,nx),reg=H.get('FPA.COMMENT','')[:40],im=u.split('/')[-1],mb=(nri+nrm)/1e6)
     except Exception as e: return None,repr(e)[:80]
 RZ={4:dict(rb=4,ap=7,f5=5,t7=7,tp=3,ty=15,kl=48,sh=2),3:dict(rb=5,ap=9,f5=7,t7=9,tp=5,ty=21,kl=64,sh=3),2:dict(rb=7,ap=13,f5=9,t7=13,tp=5,ty=31,kl=96,sh=5)}
 def moffat1(fw,dx,dy,n,be=3.):
