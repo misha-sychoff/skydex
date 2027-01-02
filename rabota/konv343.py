@@ -3,7 +3,7 @@
 import os
 for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','NUMBA_NUM_THREADS'): os.environ.setdefault(k,'1')
 import sys,json,time,glob,zlib,pickle,traceback,warnings,numpy as np,pandas as pd; warnings.filterwarnings('ignore'); sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-import lupa_n as L,nebo343 as NB,kat343 as KT
+import lupa_n as L,nebo343 as NB,kat343 as KT,kamera343 as KA,astn343 as AN
 from scipy.spatial import cKDTree
 xyz=KT.xyz; SNT=NB.snt(); TK=cKDTree(xyz(SNT[0],SNT[1])); POL='grizy'
 def metka(Q,t):
@@ -17,12 +17,12 @@ def mesta(Q,r,kl):
     R=Q.iloc[k].copy(); R['nsob']=ns; return R
 def otbor(A):
     O,N=metka(A['O'].copy(),'t0'),metka(A['N'].copy(),'t'); O['dni']=O.t1-O.t0; T5=O[['Tg','Tr','Ti','Tz','Ty5']].to_numpy(float); O['Tmx']=np.nanmax(np.where(T5>0,T5,0.),1); tih=np.abs(O.fo)<np.maximum(3*O.so,.06*np.abs(O.F)); o=[]
-    s=mesta(O[(O.P>.3)&(O.zn>0)],1.5,['a']); s=s[(s.P>.5)&(s.gr<.5)&(s.nsob<=2)&(np.abs(s.fo)<np.maximum(3*s.so,.06*np.abs(s.F)))]; s['vid']='s'; o.append(s)
+    s=mesta(O[(O.P>.3)&(O.zn>0)],1.5,['a']); s=s[(s.P>np.where(s.cn>=2,.4,.75))&(s.gr<.5)&(s.nsob<=2)&(np.abs(s.fo)<np.maximum(3*s.so,.06*np.abs(s.F)))]; s['vid']='s'; o.append(s)
     e=O[(O.izv<3)&(np.abs(O.dt)<200)&(O.zn>0)&(O.P>.1)]
     if len(e): e=mesta(e,3.,['a']); e['vid']='s'; e['ekz']=1; o.append(e)
-    z=O[(O.zn<0)&(O.P>.8)&(O.gr<.5)&(np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)&tih]
+    z=O[(O.zn<0)&(O.P>.85)&(O.gr<.5)&(np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)&tih]
     if len(z): z=mesta(z,1.5,['a']); z=z[z.nsob<=2]; z['vid']='z'; o.append(z)
-    n=N[(N.P>.85)&(N.nv<40)]
+    n=N[(N.P>.92)&(N.nv<40)]
     if len(n): n=n.assign(noc=np.round(n.t)); n=mesta(n,1.5,['noc']); n=n[n.nsob<=2]; n['vid']='n'; n['zn']=1; n['t0']=n.t; n['t1']=n.t+.6; o.append(n)
     Q=pd.concat(o,ignore_index=True); Q['ekz']=Q.get('ekz',0); Q['ekz']=Q.ekz.fillna(0).astype(int); Q['id']=[f'{c}_{v}{int(i)}' for c,v,i in zip(Q.c,Q.vid,Q.i)]; Q=Q.sort_values('ekz',ascending=False).drop_duplicates('id'); return Q.drop(columns=[c for c in ('_x','ni') if c in Q])
 def tochno(l,fw,y,x):
@@ -63,6 +63,20 @@ def lup(r):
         st=np.stack([SA,SB,SD]); u=np.maximum(np.abs(st).max((1,2)),1e-6); return r['id'],dict(sh=p['sh'],d1=p['d1'],chi=p['chi'],chi0=p['chi0'],nk=len(A),nv2=len(B),Sl=S,rz=rz,nms=len(ms),sk=sk,zs=zs,eps=eps*.25,myag=float(np.mean([o[i][2] for i in A])),vneS=float((p0['a']/p0['e']**2).sum()/np.sqrt((1/p0['e']**2).sum())) if p0 else 0.,vneF=float((p0['a']/p0['e']**2).sum()/(1/p0['e']**2).sum()) if p0 else 0.,ra1=ra,de1=dec,kad=[(round(float(t[i]),4),f[i],round(float(x),2),round(float(y),2)) for i,x,y in zip(A,a,e)],ms=np.round(ms,3).tolist(),st=np.clip(st/u[:,None,None]*127,-127,127).astype(np.int8),stu=u.tolist())
     except Exception as e: return r['id'],None
 def horosho(d): return bool(.79<d['sh']<1.26 and d['d1']<max(25,.03*d['Sl']**2) and d['Sl']>7 and d['rz']<3.)
+def nochi(kad):
+    k=sorted(kad); G=[[k[0]]]; o=[]
+    for a in k[1:]:
+        if a[0]-G[-1][-1][0]<.5: G[-1].append(a)
+        else: G.append([a])
+    for g in G: a=np.array([[x[0],x[2],x[3]] for x in g],float); w=1/a[:,2]**2; o.append((float((a[:,0]*w).sum()/w.sum()),float((a[:,1]*w).sum()/np.sqrt(w.sum())),len(g)))
+    return o
+def chist(r,P,KM_,AS_):
+    """skol'ko nochej vidna; asteroid li; prizrak li kamery"""
+    q=nochi(r['kad']); v=[x for x in q if x[1]>3.5]; b=max(q,key=lambda x:x[1]); r.update(nnoch=len(v),tluch=b[0],dlit=max(v)[0]-min(v)[0] if len(v)>1 else 0.); a=AS_.blizh(b[0],r['ra1'],r['de1'],5.) if AS_ else None; r.update(ast=a[0] if a else 99.,asv=a[1] if a else np.nan,asV=a[2] if a else np.nan,asid=a[3] if a else 0); m=P[r['c']]; i=int(np.argmin([abs(k['mjd']-b[0]) for k in m['kad']])); i=min((abs(k['mjd']-b[0]),j) for j,k in enumerate(m['kad']) if abs(k['mjd']-b[0])<.4)[1]
+    try: r.update(KM_.prizrak(r['c'],m['kad'][i]['im'],r['ra1'],r['de1'],23.9-2.5*np.log10(max(abs(r['F']),1e-3))))
+    except Exception as e: r['prz']='?'
+    r['ok2']=int(r['ok']==1 and r['prz'] in ('','?') and r['ast']>2.5)
+def meta_(PAP,c): m=json.loads(str(np.load(f'{PAP}/{c}.npz')['meta'])); return dict(g=m['g'],y=m['y'],crval=m['crval'],crpix=m['crpix'],kad=[dict(mjd=k[0],f=k[1],see=k[3],im=i,k=kk) for k,i,kk in zip(m['kad'],m['im'],m['kk'])])
 def izvestnye(z,m):
     """krivye v mestah izvestnyh vspyshek: ostavit' te, gde v kakoj-to sezon ili noch' yavno chto-to bylo"""
     if 'M_j' not in z.files or not len(z['M_j']): return []
@@ -76,7 +90,7 @@ def izvestnye(z,m):
     return R
 def main(PAP,SUD,VYH,NP,MIN):
     import multiprocessing as mp
-    os.makedirs(VYH,exist_ok=True); fT=VYH+'/tab.pkl'; S=pickle.load(open(fT,'rb')) if os.path.exists(fT) else dict(R={},M={},kus=set()); kg=kp=None
+    os.makedirs(VYH,exist_ok=True); fT=VYH+'/tab.pkl'; S=pickle.load(open(fT,'rb')) if os.path.exists(fT) else dict(R={},M={},kus=set()); kg,kp=KT.Kat('gaia',VYH+'/kat'),KT.Kat('ps',VYH+'/kat'); KM_=KA.Kamera(kg,VYH+'/kat'); fa='/content/ast/ast_noch.npy'; AS_=AN.Ast(fa) if os.path.exists(fa) else None; from concurrent.futures import ThreadPoolExecutor as TPE
     while True:
         t0=time.time()
         try:
@@ -107,12 +121,15 @@ def main(PAP,SUD,VYH,NP,MIN):
             T2=time.time()
             if G:
                 try:
-                    if kg is None: kg,kp=KT.Kat('gaia',VYH+'/kat'),KT.Kat('ps',VYH+'/kat')
                     ra,de=[g['ra1'] for g in G],[g['de1'] for g in G]; a=kg.vokrug(ra,de,30.); b=kp.vokrug(ra,de,60.)
                     for g,x,y in zip(G,a,b): sv=abs(g['vneF'])<max(.25*abs(g['F']),0.) or g['vneS']<5; g.update(KT.pod(x,y)); g.update(KT.hozyain(y,23.9-2.5*np.log10(max(abs(g['F']),1e-3)),sv))
                 except Exception as e: print('katalogi',repr(e)[:200],flush=True)
             for r in D: S['R'][r['id']]=r
-            pickle.dump(S,open(fT+'.ch','wb')); os.replace(fT+'.ch',fT); R=S['R'].values(); v=lambda k: (sum(r['vid']==k for r in R),sum(r['vid']==k and r['ok']==1 for r in R)); print(time.strftime('%H:%M:%S',time.gmtime()),'kuskov',len(S['kus']),'novyh',len(Z),'proshlo',len(G),'| vsego s,n,z (bylo, proshlo):',v('s'),v('n'),v('z'),'izvestnyh',sum(r['ekz'] for r in R),sum(r['ekz'] and r['ok']==1 for r in R),'| s:',round(T1-t0),round(T2-T1),round(time.time()-T2),flush=True)
+            St=[r for r in S['R'].values() if r['ok']==1 and 'prz' not in r]; P2={c:meta_(PAP,c) for c in {r['c'] for r in St}}
+            if St:
+                St.sort(key=lambda r:r['c'])
+                with TPE(6) as ex: list(ex.map(lambda r: chist(r,P2,KM_,AS_),St))
+            pickle.dump(S,open(fT+'.ch','wb')); os.replace(fT+'.ch',fT); R=S['R'].values(); v=lambda k: (sum(r['vid']==k for r in R),sum(r['vid']==k and r['ok']==1 for r in R),sum(r['vid']==k and r.get('ok2',0)==1 for r in R),sum(r['vid']==k and r.get('ok2',0)==1 and r['nnoch']>1 and r.get('cn',1)>1 for r in R)); print(time.strftime('%H:%M:%S',time.gmtime()),'kuskov',len(S['kus']),'novyh',len(Z),'proshlo',len(G),'| vsego s,n,z (bylo, lupa, chistyh, 2 nochi i 2 polozheniya):',v('s'),v('n'),v('z'),'izvestnyh',sum(r['ekz'] for r in R),sum(r['ekz'] and r['ok']==1 for r in R),'| s:',round(T1-t0),round(T2-T1),round(time.time()-T2),flush=True)
         except Exception as e: print('OSHIBKA',repr(e)[:200],traceback.format_exc()[-700:],flush=True)
         if MIN<=0: break
         time.sleep(max(60*MIN-(time.time()-t0),20))
