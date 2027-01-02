@@ -20,6 +20,7 @@ def popyt(f,*a,n=4,**k):
     raise IOError(err)
 def log(*a): print(time.strftime('%H:%M:%S',time.gmtime()),*a,flush=True)
 def sohr(R,f):
+    R=[r for r in R if r is not None and len(r)]
     if R: pd.concat(R,ignore_index=True).to_csv(f,index=False)
 def blizh(q,P,a,d,r):
     o=[]
@@ -59,7 +60,7 @@ def sdss(D,p,n=25,r=3.5):
     s=ses(); R=[]
     for i in range(0,len(D),n):
         P=D.iloc[i:i+n]; t0=time.time()
-        try: q=popyt(dl,s,"SELECT ra,dec,mjd,plate,fiberid,z,zerr,zwarning,class,subclass,survey,programname,sn_median_all FROM sdss_dr17.specobj WHERE "+' OR '.join(f"'t'=q3c_radial_query(ra,dec,{x.ra:.5f},{x.de:.5f},{r/3600:.6f})" for x in P.itertuples())); o=blizh(q,P,'ra','dec',r); R.append(o) if len(o) else None; sohr(R,p+'/sdss.csv'); log('sdss',i+len(P),len(D),sum(map(len,R)),round(time.time()-t0)); time.sleep(1)
+        try: q=popyt(dl,s,"SELECT ra,dec,mjd,plate,fiberid,z,zerr,zwarning,class,subclass,survey FROM sdss_dr17.specobj WHERE "+' OR '.join(f"'t'=q3c_radial_query(ra,dec,{x.ra:.5f},{x.de:.5f},{r/3600:.6f})" for x in P.itertuples())); o=blizh(q,P,'ra','dec',r); R.append(o) if len(o) else None; sohr(R,p+'/sdss.csv'); log('sdss',i+len(P),len(D),sum(map(len,R)),round(time.time()-t0)); time.sleep(1)
         except Exception as e: log('sdss osh',i,repr(e)[:300])
 def ztf(D,p,r=2.):
     s=ses(); R=[]
@@ -73,7 +74,7 @@ def ztf(D,p,r=2.):
 def cadc(D,p,n=10):
     s=ses(); R=[]
     for k,x in enumerate(D.itertuples()):
-        q=f"SELECT o.collection,o.instrument_name,p.time_bounds_lower,p.time_exposure,p.energy_bandpassName,p.calibrationLevel,p.dataProductType,o.observationID,p.productID FROM caom2.Plane AS p JOIN caom2.Observation AS o ON p.obsID=o.obsID WHERE CONTAINS(POINT('ICRS',{x.ra:.5f},{x.de:.5f}),p.position_bounds)=1 AND p.time_bounds_lower BETWEEN 54900 AND 57200 AND o.collection IN ('CFHT','CFHTMEGAPIPE','HST','GEMINI','SUBARU','UKIRT','NOAO','CFHTWIRWOLF')"
+        q=f"SELECT o.collection,o.instrument_name,p.time_bounds_lower,p.time_exposure,p.energy_bandpassName,p.calibrationLevel,p.dataProductType,o.observationID,p.productID FROM caom2.Plane AS p JOIN caom2.Observation AS o ON p.obsID=o.obsID WHERE CONTAINS(POINT('ICRS',{x.ra:.5f},{x.de:.5f}),p.position_bounds)=1 AND p.time_bounds_lower BETWEEN 54900 AND 57200 AND o.collection IN ('CFHT','CFHTMEGAPIPE','HST','GEMINI','SUBARU','UKIRT','CFHTWIRWOLF')"
         try:
             a=s.get('https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/argus/sync',params=dict(REQUEST='doQuery',LANG='ADQL',FORMAT='csv',QUERY=q),timeout=120)
             if a.status_code==200: t=pd.read_csv(io.StringIO(a.text)); R.append(t.assign(nn=x.nn)) if len(t) else None
