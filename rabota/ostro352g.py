@@ -6,7 +6,6 @@ from scipy.special import gammaln
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import ostro352 as o1
 NW=300; WMAX=100.; PMIN=.05; PMAX=25.; TIK=5e-8; TT=20; TOL=TT*TIK; NOKT=9; OKON=3e6; C=o1.C; KADR=o1.KADR
 KOD=r'''
-#include <cupy/common.h>
 extern "C" __global__ void greben(const long long* x,const int* w0,const int* wn,const int* pw,const int* pi,const int* pj,const int* nmin,const long long np,const long long a0,int* cnt,int* R,const int mx,const double tik,const double pmin,const double pmax,const int tt,const int nokt){
  long long a=a0+(long long)blockIdx.x*blockDim.x+threadIdx.x; if(a>=np) return;
  int w=pw[a],i=pi[a],j=pj[a],b=w0[w],n=wn[w]; const long long* X=x+b; long long xi=X[i]; long long D=X[j]-xi; double Ds=D*tik;
