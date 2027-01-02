@@ -4,7 +4,7 @@
 import os
 for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','NUMBA_NUM_THREADS'): os.environ.setdefault(k,'1')
 import sys,json,time,glob,zlib,pickle,traceback,warnings,numpy as np,pandas as pd; warnings.filterwarnings('ignore'); sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-import lupa_n as L,nebo343 as NB,kat343 as KT,kamera343 as KA,astn343 as AN
+import lupa_n as L,nebo343 as NB,kat343 as KT,kamera343 as KA,astn343 as AN,chest343 as CH
 from scipy.spatial import cKDTree
 xyz=KT.xyz; SNT=NB.snt(); TK=cKDTree(xyz(SNT[0],SNT[1])); POL='grizy'
 def metka(Q,t):
@@ -16,14 +16,30 @@ def mesta(Q,r,kl):
         if vz[i]: continue
         g=[j for j in T.query_ball_point(xyz(Q.ra[i],Q.de[i]),r/206265) if not vz[j]]; vz[g]=True; k.append(i); ns.append(len(set(tuple(Q[c].iat[j] for c in kl) for j in g)))
     R=Q.iloc[k].copy(); R['nsob']=ns; return R
-def otbor(A):
+def hvost(O,PAP,VYH,sila=10.,P0=.5,predel=900.):
+    """sil'nye stroki, ne proshedshie 'prochie sezony soglasny': proverit' pravilo dvuh sezonov (chest343.dva_sezona). Otvety hranyatsya v <vyhod>/hvost.json"""
+    f=VYH+'/hvost.json'; J=json.load(open(f)) if os.path.exists(f) else {}; k=(O.zn>0)&(O.tih2==0)&(O.S*O.kS.fillna(1.)>=sila)&(O.P>P0)&(O.gr<.5); q=O[k]; kl=[f'{c}:{int(i)}' for c,i in zip(q.c,q.i)]; nz=[j for j,x in enumerate(kl) if x not in J]; t0=time.time(); G={}
+    for j in nz: G.setdefault(q.c.iat[j],[]).append(j)
+    for c,js in G.items():
+        if time.time()-t0>predel: break
+        try:
+            z=np.load(f'{PAP}/{c}.npz'); m=json.loads(str(z['meta'])); H=CH.hvosty(z,m,[int(q.i.iat[j]) for j in js],[int(q.a.iat[j]) for j in js])
+            for j,h in zip(js,H): J[kl[j]]=[h[0],round(float(h[1]),2) if h[1]==h[1] else 0.,round(float(h[3]),3) if h[3]==h[3] else 0.]
+        except Exception as e: print('hvost',c,repr(e)[:120],flush=True)
+    if nz: json.dump(J,open(f+'.ch','w')); os.replace(f+'.ch',f)
+    O['hv']=0; O['hvd']=0.; kk=q.index[[x in J for x in kl]]; v=[J[x] for x in kl if x in J]; O.loc[kk,'hv']=[x[0] for x in v]; O.loc[kk,'hvd']=[x[2] for x in v]; print('hvosty: strok',int(k.sum()),'novyh',len(nz),'dva sezona',int((O.hv!=0).sum()),'s',round(time.time()-t0),flush=True); return O
+def otbor(A,PAP=None,VYH=None):
     # slep=1: stroka proshla obshchij otbor sama, bez podskazki spiska izvestnyh
     O,N=metka(A['O'].copy(),'t0'),metka(A['N'].copy(),'t'); O['dni']=O.t1-O.t0; T5=O[['Tg','Tr','Ti','Tz','Ty5']].to_numpy(float); O['Tmx']=np.nanmax(np.where(T5>0,T5,0.),1); tih0=np.abs(O.fo)<np.maximum(3*O.so,.06*np.abs(O.F)); o=[]
     nov='tih2' in O and O.tih2.notna().any()   # novye kolonki sud343 (chest343); esli ih net - staroe pravilo
-    tih=np.where(O.tih2.notna(),O.tih2==1,tih0) if nov else tih0; O['tih']=tih.astype(int); sil=(O.S*O.kS.fillna(1.)>=6.) if nov else np.ones(len(O),bool)   # chestnaya sila okna ne nizhe zayavlennyh 7
+    
+    if nov and PAP:
+        try: O=hvost(O,PAP,VYH)
+        except Exception as e: O['hv']=0; print('hvost',repr(e)[:200],flush=True)
+    tih=np.where(O.tih2.notna(),(O.tih2==1)|((O.hv!=0) if 'hv' in O else False),tih0) if nov else tih0; O['tih']=tih.astype(int); sil=(O.S*O.kS.fillna(1.)>=6.) if nov else np.ones(len(O),bool)   # chestnaya sila okna ne nizhe zayavlennyh 7
     glz=np.where(O.gl.notna(),(O.gl>.5)&(O.gl<1.5),(np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)) if nov else (np.abs(O.F)>.5*O.Tmx)&(np.abs(O.F)<1.5*O.Tmx)   # propala: ischezlo ot 50 do 150 % postoyannogo sveta, v odnih edinicah
     s=mesta(O[(O.P>.3)&(O.zn>0)&sil],1.5,['a']); s=s[(s.P>np.where(s.cn>=2,.4,.75))&(s.gr<.5)&(s.nsob<=2)&(s.tih==1)]; s['vid']='s'; s['slep']=1; o.append(s)
-    e=O[(O.izv<3)&(np.abs(O.dt)<200)&(O.zn>0)&(O.P>.1)]
+    e=O[(O.izv<5)&(np.abs(O.dt)<200)&(O.zn>0)&(O.P>.1)]
     if len(e): e=mesta(e,3.,['a']); e['vid']='s'; e['ekz']=1; o.append(e)
     z=O[(O.zn<0)&(O.P>.85)&(O.gr<.5)&glz&tih&sil]
     if len(z): z=mesta(z,1.5,['a']); z=z[z.nsob<=2]; z['vid']='z'; z['slep']=1; o.append(z)
@@ -99,7 +115,7 @@ def main(PAP,SUD,VYH,NP,MIN):
     while True:
         t0=time.time()
         try:
-            A=pickle.load(open(SUD+'/vse.pkl','rb')); Q=otbor(A); Q=Q[~Q.id.isin(S['R'])]; C=sorted(set(Q.c)|(set(A['kus'])-S['kus'])); P={}; KR={}
+            A=pickle.load(open(SUD+'/vse.pkl','rb')); Q=otbor(A,PAP,VYH); Q=Q[~Q.id.isin(S['R'])]; C=sorted(set(Q.c)|(set(A['kus'])-S['kus'])); P={}; KR={}
             for c in C:
                 try:
                     z=np.load(f'{PAP}/{c}.npz'); m=json.loads(str(z['meta']))

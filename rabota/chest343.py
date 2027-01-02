@@ -56,6 +56,27 @@ def tiho2(X,E,a,dol=.35,por=5.):   # porogi smyagcheny 2.01.2027 po nastoyashche
         if s==a or not k.any(): continue
         wt=1/V[s,k]; d=(D[s,k]*wt).sum()/wt.sum(); e=wt.sum()**-.5; vne=max(vne,abs(d)/max(por*e,dol*abs(F) if F==F else 0.,1e-12)); zo=max(zo,abs(d)/e)
     return dict(F=F,eF=eF,vne=vne,zo=zo,base=base,D=Da)
+def dva_sezona(X,E,a,dol=.35,por=5.):
+    """vspyshka na dva sezona (hvost posle pereryva ili nachalo do nego): sosednij sezon n=a+1 ili a-1 tozhe yarok (>3 oshibok), no slabee sobytiya; opora tol'ko iz OSTAL'NYH sezonov, ih dolzhno byt' ne men'she dvuh, i oni soglasny mezhdu soboj tem zhe pravilom.
+    Vozvrat (kod, F, eF, dolya soseda): kod +1 hvost posle, -1 svet do, 0 ne podhodit"""
+    ns=X.shape[0]; luch=(0,np.nan,np.nan,np.nan)
+    for n in (a+1,a-1):
+        if not 0<=n<ns or not np.isfinite(X[n]).any(): continue
+        j=[s for s in range(ns) if s!=n and np.isfinite(X[s]).any()]
+        if len(j)<3: continue
+        Y=np.full_like(X,np.nan); G=np.full_like(E,np.nan); Y[j],G[j]=X[j],E[j]; q=tiho2(Y,G,a,dol,por)
+        if not (q['vne']<1 and q['F']==q['F'] and q['F']>0): continue
+        k=np.isfinite(X[n])&np.isfinite(q['base'])
+        if not k.any(): continue
+        wt=1/E[n,k]**2; d=((X[n,k]-q['base'][k])*wt).sum()/wt.sum(); e=wt.sum()**-.5
+        if d>3*e and d<q['F'] and (luch[0]==0 or q['vne']<luch[4]): luch=(int(np.sign(n-a)),q['F'],q['eF'],d/q['F'],q['vne'])
+    return luch[:4]
+def hvosty(z,m,idx,a_,t0=None):
+    """dlya strok idx kuska: kody dva_sezona"""
+    K=m['kad']; b=np.array([B5.index(k[1]) for k in K]); see=np.array([k[3] for k in K],float)*4/m.get('g',4); sz=sezony_kadrov(m); LF,LE=z['LF'],z['LE']; o=[]
+    for i,a in zip(idx,a_):
+        f=np.nan_to_num(LF[i].astype(np.float64),posinf=0,neginf=0); w=np.nan_to_num(LE[i].astype(np.float64),posinf=0); X,E=sezkriv(f,w,b,sz,see); o.append(dva_sezona(X,E,int(a)))
+    return o
 def koef_S(w,b,sez,win):
     """vo skol'ko raz nado umen'shit' silu okna S=sum(f w^2)/sqrt(sum w^2): kadry odnogo sezona i cveta delyat obshchij shum opory q.
     e_i^2=1/w_i^2=v_i+q_s; 1/q_s=sum po prochim sezonam togo zhe cveta 1/v_k. Vozvrat mnozhitel' <=1."""

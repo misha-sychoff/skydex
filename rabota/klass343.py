@@ -40,7 +40,7 @@ def razobrat(r):
     for c in range(5): a=[x for x in v if x[1]==c]; o['m'+POL[c]]=float(mag(max(x[2] for x in a))) if a else np.nan
     o['raz'],o['mezhdu'],o['obr'],o['mezhdu_c']=kachestvo(r['kr'],r['zn'],L,max(o['fmax'] if v else 0,1e-3),r['t0'],r['t1']) if (r['vid']!='n' and r.get('kr') is not None and len(r['kr'])<=5) else (0.,0,0.,0)
     F=abs(r['F']); T=max(r.get('Tmx',0) or 0,0); svet=abs(r.get('vneS',0))>5 and abs(r.get('vneF',0))>.12*F; gaia=r.get('gg',np.nan)==r.get('gg',np.nan) and r.get('gd',9)<1.; zv=gaia and (r.get('gpms',0)>5 or abs(r.get('gplx',0))>5); tp=r.get('pext',np.nan); tochka=(tp==tp and tp<.05) or gaia; hz=r.get('hP',1)<.05
-    if r.get('izv',99)<3 and abs(r.get('dt',9e9))<250: k='izv'
+    if r.get('izv',99)<5 and abs(r.get('dt',9e9))<250: k='izv'
     elif r['vid']=='z': k='propala'
     elif zv: k='zvezda'
     elif r.get('pmb'): k='zvezda?'
@@ -74,7 +74,7 @@ def ekzamen(S,SN):
     """izvestnye vspyshki 2009-2015: skol'ko vidno i skol'ko najdeno. SN - tablica nom -> mjd"""
     naj={}; nsl={}
     for r in S['R'].values():
-        if r.get('izv',99)<3 and abs(r.get('dt',9e9))<250:
+        if r.get('izv',99)<5 and abs(r.get('dt',9e9))<250:
             a=naj.setdefault(r['nom'],0); naj[r['nom']]=max(a,1+(r.get('ok')==1)+(r.get('ok2')==1))
             if r.get('slep',0)==1: a=nsl.setdefault(r['nom'],0); nsl[r['nom']]=max(a,1+(r.get('ok')==1)+(r.get('ok2')==1))   # najdena obshchim otborom, bez podskazki spiska
     o=[]
