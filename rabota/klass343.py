@@ -61,6 +61,10 @@ def tablica(p,vse=False):
         R.append(q)
     W=pd.DataFrame(R)
     if len(W) and 'tluch' in W: W['pr4']=W.c.str[:4]; W['noch']=np.floor(W.tluch-.1); q=W[W.kach.isin(['A','B','G'])&~W.kl.isin(['kvazar?','zvezda','zvezda?'])&(W.vid!='n')]; n=q.groupby(['pr4','noch']).size(); W['nns']=[int(n.get((a,b),0)) for a,b in zip(W.pr4,W.noch)]
+    d=os.path.dirname(os.path.abspath(__file__)); fe,fk=d+'/eksp.pkl',d+'/yach_schet.json'   # bol'nye yachejki kamery (yach343.py): sobytie, vidnoe tol'ko v nih, ne schitaetsya nadezhnym
+    if len(W) and os.path.exists(fe) and os.path.exists(fk):
+        try: import yach343 as YC; W['plya']=YC.dolya(S,W,fe,fk); W['kach']=np.where((W.plya>.67)&W.kach.isin(['A','B'])&(W.zn>0),'G',W.kach)
+        except Exception as e: print('yach',repr(e)[:150],flush=True)
     return S,W
 def ekzamen(S,SN):
     """izvestnye vspyshki 2009-2015: skol'ko vidno i skol'ko najdeno. SN - tablica nom -> mjd"""
