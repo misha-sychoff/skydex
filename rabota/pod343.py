@@ -20,10 +20,10 @@ def podgon(O,R,zh=None,dzh=.02,shag=1.):
             d=np.clip(-2.5*np.log10(np.maximum(q,1e-9)),-2.5*pr[:,None,None],2.5*pr[:,None,None]); q=10**(-.4*d); x=ch0-2*q*A+q*q*B+(d/pr[:,None,None])**2; return x,q,d
         q=np.maximum(q,0); return ch0-2*q*A+q*q*B,q,None
     X,q,d=reshi(O.F,O.sg); 
-    if zh is not None and zh==zh: k=np.abs(O.Z-zh)<=max(dzh,np.abs(O.Z-zh).min()+1e-6); Xz=X[:,k]; j=np.unravel_index(np.argmin(Xz),Xz.shape); o.update(cz=float(Xz[j]),tz=O.im[j[0]],zz_=float(O.Z[k][j[1]]),dMz=float(d[:,k][j]))
+    if zh is not None and zh==zh: k=np.abs(O.Z-zh)<=max(dzh,np.abs(O.Z-zh).min()+1e-6); Xz=X[:,k]; j=np.unravel_index(np.argmin(Xz),Xz.shape); o.update(cz=float(Xz[j]),tz=O.im[j[0]],zhz=float(O.Z[k][j[1]]),dMz=float(d[:,k][j]))
     m=X.min((1,2)); G={}
     for g in dict.fromkeys(O.gr): k=np.flatnonzero(O.gr==g); G[g]=float(m[k].min())
-    j=np.unravel_index(np.argmin(X),X.shape); o.update(cs=float(X[j]),ts=O.im[j[0]],zs=float(O.Z[j[1]]),Ms=float(O.M[j[0]]+d[j]),t0s=float(T0[j[2]]))
+    j=np.unravel_index(np.argmin(X),X.shape); o.update(cs=float(X[j]),ts=O.im[j[0]],zfit=float(O.Z[j[1]]),Mfit=float(O.M[j[0]]+d[j]),tpik=float(T0[j[2]]))
     Y,qk,_=reshi(O.K[:,None],None); mk=Y.min((1,2)); j=int(np.argmin(mk)); o.update(ck=float(mk[j]),tk=O.imk[j]); 
     for g in dict.fromkeys(O.grk): G[g]=float(mk[O.grk==g].min())
     o['ckn']=min([v for g,v in G.items() if g=='karlikovaya novaya'] or [9e9]); sn=[v for g,v in G.items() if g in ('Ia','Ia-91bg','Ia-91t','II','II-87A','IIb','Ib','Ic','Ic-BL','IIn')]; o['csn']=min(sn); o['cslsn']=G.get('SLSN',9e9); o['ctde']=G.get('TDE',9e9); o['cia']=min(G[g] for g in ('Ia','Ia-91bg','Ia-91t')); o['G']=G; return o
