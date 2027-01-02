@@ -11,7 +11,7 @@ LB=ctypes.CDLL(os.path.join(T_,'nebo.so')); c_=ctypes; VP=c_.c_void_p; I_=c_.c_i
 LB.dekod.argtypes=[VP,L_,L_,L_,I_,VP,L_,L_,L_,I_,I_,I_,I_,I_,I_,F_,F_,I_,I_,I_,VP,VP,VP]; LB.dekod.restype=I_
 LB.kletki.argtypes=[VP,I_,I_,I_,I_,I_,VP,VP]; LB.vychest.argtypes=[VP,I_,I_,VP,I_,I_,F_]; LB.mediany.argtypes=[VP,I_,I_,I_,VP,I_,VP]; LB.stopka.argtypes=[VP,I_,I_,VP,I_,VP,I_,I_,VP,VP,VP,VP]
 LB.sid_yark.argtypes=[VP,VP,I_,I_,I_,VP,I_,VP,VP,I_,VP,I_,VP,I_,I_,VP,VP,VP,VP,VP,VP,VP,VP,F_,F_]; LB.sid_yark.restype=I_; LB.sid_bled.argtypes=[VP,VP,I_,I_,I_,VP,VP,VP,I_,VP,I_,I_,VP,VP,VP,VP]
-LB.psfkadr.argtypes=[VP,VP,I_,I_,VP,VP,VP,VP,I_,I_,I_,VP,VP]; LB.v_epohu.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.okna.argtypes=[VP,VP,VP,VP,I_,I_,I_,VP,VP,I_,VP,F_,F_,I_,I_,VP,VP,VP,VP,VP,VP]; LB.okna.restype=I_
+LB.psfkadr.argtypes=[VP,VP,I_,I_,VP,VP,VP,VP,I_,I_,I_,VP,VP]; LB.v_epohu.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.okna.argtypes=[VP,VP,VP,VP,I_,I_,I_,VP,VP,I_,VP,F_,F_,F_,I_,I_,VP,VP,VP,VP,VP,VP]; LB.okna.restype=I_
 LB.v_noch.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.piki_noch.argtypes=[VP,VP,VP,VP,I_,I_,VP,F_,F_,F_,I_,I_,VP,VP,VP,VP]; LB.piki_noch.restype=I_
 def p(a): return a.ctypes.data
 def sm(a,*i): return a.ctypes.data+int(np.ravel_multi_index(i+(0,)*(a.ndim-len(i)),a.shape))*a.itemsize
@@ -174,7 +174,7 @@ class Kusok:
             m_=400; py,px=np.empty(m_,np.int32),np.empty(m_,np.int32); ps,pm=np.empty(m_,np.float32),np.empty(m_,np.float32); n=LB.piki_noch(*[p(q) for q in No],H,W,p(Tr7),8.5,3.5,.5,12,m_,p(py),p(px),p(ps),p(pm)); k=min(n,m_)
             if k: s.noch.append((list(J),n,py[:k].astype(int),px[:k].astype(int),ps[:k].copy(),pm[:k].copy()))
         for se in range(int(s.sez.max())+1):
-            I=np.flatnonzero(s.sez==se); I=I[np.argsort(s.t[I])]; mnogo=len(I)>=4; J=[]
+            I=np.flatnonzero(s.sez==se); I=I[np.argsort(s.t[I])]; mnogo=len(I)>=2; J=[]
             if mnogo: ep=epohi(s.t[I]); G=int(ep.max())+1; M=np.zeros((4,G,H,W),np.float32)
             for n_,i in enumerate(I):
                 if J and s.t[i]-s.t[J[0]]>.6: konec(J); J=[]
@@ -188,9 +188,9 @@ class Kusok:
                 if par: J.append(int(i))
             konec(J)
             if not mnogo: continue
-            WW=[(a_,b_) for a_ in range(G) for b_ in range(a_+1,G+1) if ((ep>=a_)&(ep<b_)).sum()>=4]
+            WW=[(a_,b_) for a_ in range(G) for b_ in range(a_+1,G+1) if ((ep>=a_)&(ep<b_)).sum()>=2]
             if not WW: continue
-            wp=np.array([w[0] for w in WW],np.int32); wq=np.array([w[1] for w in WW],np.int32); py,px,pz,pw=(np.empty(2*mk,np.int32) for _ in range(4)); ps,pu=(np.empty(2*mk,np.float32) for _ in range(2)); n=LB.okna(sm(M,0),sm(M,1),sm(M,2),sm(M,3),G,H,W,p(wp),p(wq),len(WW),p(Tr7),por,.04,12,mk,p(py),p(px),p(pz),p(pw),p(ps),p(pu)); out.append((se,I,ep,WW,py[:n].astype(int),px[:n].astype(int),pz[:n].copy(),pw[:n].copy(),ps[:n].copy())); del M
+            wp=np.array([w[0] for w in WW],np.int32); wq=np.array([w[1] for w in WW],np.int32); py,px,pz,pw=(np.empty(2*mk,np.int32) for _ in range(4)); ps,pu=(np.empty(2*mk,np.float32) for _ in range(2)); n=LB.okna(sm(M,0),sm(M,1),sm(M,2),sm(M,3),G,H,W,p(wp),p(wq),len(WW),p(Tr7),por,.04,1.5,12,mk,p(py),p(px),p(pz),p(pw),p(ps),p(pu)); out.append((se,I,ep,WW,py[:n].astype(int),px[:n].astype(int),pz[:n].copy(),pw[:n].copy(),ps[:n].copy())); del M
         s.nc0=sum(len(o[4]) for o in out); return out
     def ocenit(s,out,L=(),ch=400):
         """forma tochki, soglasie kadrov i polozhenij kamery; te zhe priznaki, chto v kand343"""
@@ -201,20 +201,20 @@ class Kusok:
                 y,x,zn,kw,S=py[c0:c0+ch],px[c0:c0+ch],pz[c0:c0+ch].astype(np.float64),pw[c0:c0+ch],ps[c0:c0+ch]; n=len(y); okn=(ep[:,None]>=Wp[kw][None])&(ep[:,None]<Wq[kw][None]); R,Sg,oi,Yg,Xg=s.shtamp(I,y,x,5); fy,iw=s.lokalno(I,y,x,R,Sg,oi); wy=iw*okn; z=zn*fy*wy; cn=np.zeros(n); mn=np.zeros(n); gF=[]; gE=[]
                 for g in np.unique(gI):
                     J=gI==g; zj,wj=z[J],wy[J]; As=(zj*wj).sum(0); Bs=(wj**2).sum(0); n_=(wj>0).sum(0); Sn=As/np.sqrt(np.maximum(Bs,1e-20)); kx=zj.argmax(0); a_=np.arange(n); A1=As-(zj*wj)[kx,a_]; B1=Bs-(wj**2)[kx,a_]; r_=np.where(n_>=2,np.minimum(Sn,A1/np.sqrt(np.maximum(B1,1e-20))*1.3)>2.8,Sn>4.5); cn+=r_; mn+=r_&(n_>=2); gF.append(np.where(Bs>0,As/np.maximum(Bs,1e-20),0.)); gE.append(np.where(Bs>0,1/np.sqrt(np.maximum(Bs,1e-20)),np.inf))
-                z3=(z>3).sum(0); nk=(wy>0).sum(0); kp=(mn>=1)&(z3>=2)&(nk>=4); pr=kp.copy();
+                z3=(z>3).sum(0); nk=(wy>0).sum(0); kp=(z3>=2)&(((mn>=1)&(nk>=4))|((cn>=2)&(nk>=2)));
                 if not kp.any(): continue
                 q=np.flatnonzero(kp); y,x,zn,kw,S,okn,fy,wy,z,cn,mn,z3,nk=y[q],x[q],zn[q],kw[q],S[q],okn[:,q],fy[:,q],wy[:,q],z[:,q],cn[q],mn[q],z3[q],nk[q]; R,Sg,oi,Yg,Xg=R[:,q],Sg[:,q],oi[:,q],Yg[q],Xg[q]; gF,gE=np.stack(gF)[:,q],np.stack(gE)[:,q]; n=len(q); det=gF>3*gE
                 with np.errstate(all='ignore'): Ft=np.nan_to_num(np.nanmedian(np.where(det,gF,nan),0)); inf=gE<Ft/3.5; vid=inf&(gF>.3*Ft); ni,nd=inf.sum(0),vid.sum(0)
                 R0=np.where(oi,R,0.).astype(np.float64); S2=Sg.astype(np.float64); v=(oi&okn[:,:,None,None])/S2**2; sv=np.maximum(v.sum(0),1e-20); st=zn[:,None,None]*(R0*v).sum(0)/sv; wf=wy**2; Pm=np.einsum('ic,isyx->csyx',wf/np.maximum(wf.sum(0),1e-20),PS,optimize=True); st_=st-np.median(st.reshape(n,-1),1)[:,None,None]; cs=np.einsum('cyx,csyx->cs',st_,Pm,optimize=True)/np.sqrt(np.maximum((st_**2).sum((1,2))[:,None]*(Pm**2).sum((2,3)),1e-20)); js=cs.argmax(1); cc=cs[np.arange(n),js]; sd=np.array(SDV)[js]; P=PS[:,js]; q_=oi/S2; u=R0/S2*oi; am=(u*P*q_).sum((2,3))/np.maximum(((P*q_)**2).sum((2,3)),1e-20); mod=am[:,:,None,None]*P*q_; kv=wy>0
                 def h(a):
                     with np.errstate(all='ignore'): return np.nanmedian(np.where(kv,a[...,2:9,2:9].mean((2,3)),nan),0)
-                hi=h((u-mod)**2/(1+(.15*mod)**2)); hi0=h(u**2); flg=((s.Fl[np.asarray(I)[:,None,None,None],Yg[None,:,4:7],Xg[None,:,:,4:7]]/16.).mean((2,3))*kv).sum(0)/np.maximum(kv.sum(0),1)
+                pk2=(.03*np.abs(mod).max((2,3)))[:,:,None,None]**2; hi=h((u-mod)**2/(1+(.15*mod)**2+pk2)); hi0=h(u**2); Su=np.abs((fy*wy**2).sum(0))/np.sqrt(np.maximum((wy**2).sum(0),1e-20)); flg=((s.Fl[np.asarray(I)[:,None,None,None],Yg[None,:,4:7],Xg[None,:,:,4:7]]/16.).mean((2,3))*kv).sum(0)/np.maximum(kv.sum(0),1)
                 for e_ in L:
                     for jj in np.flatnonzero(np.hypot(y-e_['y'],x-e_['x'])<2.6): e_.setdefault('pr',[]).append((se,int(zn[jj]),int(y[jj]),int(x[jj]),[round(float(v_[jj]),2) for v_ in (S,cn,mn,cc,hi,hi0,sd[:,0],sd[:,1],flg,nk,z3)]))
-                jj=np.flatnonzero((cc>.45)&(hi<2.6)&(flg<.5))
+                jj=np.flatnonzero((cc>.45)&(hi<2.6+.1*np.maximum(S-12,0)+.02*np.maximum(Su-100,0))&(flg<.5))  # yarkie sobytiya: forma zvezdy izvestna huzhe shuma
                 if not len(jj): continue
                 y,x=y[jj],x[jj]; fa,wa=s.lokalno(np.arange(N),y,x); on=np.zeros((N,len(jj)),bool); on[I]=okn[:,jj]; vn=(~on)&(wa>0); B0=np.maximum((wa**2*vn).sum(0),1e-20); fo=(fa*wa**2*vn).sum(0)/B0; Fa=(fa*wa**2*on).sum(0)/np.maximum((wa**2*on).sum(0),1e-20); LF.append(fa.T.astype(np.float16)); LE.append(np.clip(wa,0,6e4).T.astype(np.float16)); ma=np.array([s.Tr[max(0,a_-2):a_+3,max(0,b_-2):b_+3].max() for a_,b_ in zip(y,x)])
-                C=dict(y=y,x=x,S=S[jj],cn=cn[jj],mn=mn[jj],ni=ni[jj],nd=nd[jj],z3=z3[jj],cc=cc[jj],hi=hi[jj],hi0=hi0[jj],dy=sd[jj,0],dx=sd[jj,1],fl=flg[jj],n=nk[jj],F=Fa,Ft=Ft[jj],fo=fo,so=1/np.sqrt(B0),T=s.Tp[y,x],Ty=s.Ty[y,x],p=Wp[kw[jj]],q=Wq[kw[jj]]); C={a_:np.asarray(b_,np.float32) for a_,b_ in C.items()}; C['a']=np.full(len(jj),se); C['zn']=zn[jj].astype(int); C['t0']=np.array([tt[ep>=a_].min() for a_ in C['p']]); C['t1']=np.array([tt[ep<a_].max() for a_ in C['q']]); C['Tb']=s.T[:,y,x].T; C['pik']=s.Tr[y,x]/np.maximum(ma,1e-3); vi=np.full(len(jj),-1)
+                C=dict(y=y,x=x,S=S[jj],Su=Su[jj],cn=cn[jj],mn=mn[jj],ni=ni[jj],nd=nd[jj],z3=z3[jj],cc=cc[jj],hi=hi[jj],hi0=hi0[jj],dy=sd[jj,0],dx=sd[jj,1],fl=flg[jj],n=nk[jj],F=Fa,Ft=Ft[jj],fo=fo,so=1/np.sqrt(B0),T=s.Tp[y,x],Ty=s.Ty[y,x],p=Wp[kw[jj]],q=Wq[kw[jj]]); C={a_:np.asarray(b_,np.float32) for a_,b_ in C.items()}; C['a']=np.full(len(jj),se); C['zn']=zn[jj].astype(int); C['t0']=np.array([tt[ep>=a_].min() for a_ in C['p']]); C['t1']=np.array([tt[ep<a_].max() for a_ in C['q']]); C['Tb']=s.T[:,y,x].T; C['pik']=s.Tr[y,x]/np.maximum(ma,1e-3); vi=np.full(len(jj),-1)
                 for k,e_ in enumerate(L):
                     d_=np.hypot(y-e_['y'],x-e_['x'])<2.6
                     if not d_.any(): continue
@@ -232,7 +232,7 @@ class Kusok:
             q=np.flatnonzero(kp); y,x,S,mz,cc,js=y[q],x[q],S[q],mz[q],cc[q],js[q]; n=len(q); f,w=f[:,q],w[:,q]; R0,S2,oi,st=R0[:,q],S2[:,q],oi[:,q],st[q]; Yg,Xg=Yg[q],Xg[q]; sd=np.array(SDV)[js]; P=PS[:,js]; q_=oi/S2; u=R0/S2*oi; am=(u*P*q_).sum((2,3))/np.maximum(((P*q_)**2).sum((2,3)),1e-20); mod=am[:,:,None,None]*P*q_; kv=w>0
             def h(a):
                 with np.errstate(all='ignore'): return np.nan_to_num(np.nanmax(np.where(kv,a[...,2:9,2:9].mean((2,3)),np.nan),0),nan=99.)
-            hi=h((u-mod)**2/(1+(.15*mod)**2)); hi0=h(u**2); flg=((s.Fl[I[:,None,None,None],Yg[None,:,4:7],Xg[None,:,:,4:7]]/16.).mean((2,3))*kv).sum(0)/np.maximum(kv.sum(0),1); j=np.flatnonzero((hi<4)&(flg<.5))
+            pk2=(.03*np.abs(mod).max((2,3)))[:,:,None,None]**2; hi=h((u-mod)**2/(1+(.15*mod)**2+pk2)); hi0=h(u**2); flg=((s.Fl[I[:,None,None,None],Yg[None,:,4:7],Xg[None,:,:,4:7]]/16.).mean((2,3))*kv).sum(0)/np.maximum(kv.sum(0),1); j=np.flatnonzero((hi<4)&(flg<.5))
             if not len(j): continue
             y,x=y[j],x[j]; fa,wa=s.lokalno(al,y,x); vn=np.ones(N,bool); vn[I]=False; blz=np.abs(s.t-s.t[I].mean())<15; W2=wa**2
             def sr(m): B=(W2*m[:,None]).sum(0); return (fa*W2*m[:,None]).sum(0)/np.maximum(B,1e-20),1/np.sqrt(np.maximum(B,1e-20))

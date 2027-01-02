@@ -223,20 +223,20 @@ int piki_noch(const f32*A,const f32*Bv,const f32*M,const f32*C,int H,int W,const
     std::sort(L.begin(),L.end()); int n=0; for(auto&l:L){if(n>=mx)break; py[n]=l.second/W; px[n]=l.second%W; ps[n]=-l.first; pm[n]=M[l.second]; n++;} return (int)L.size();
 }
 // poisk po vsem oknam epoh: A,U,B,M [G][HW] - NE nakoplennye. okna (p,q) spiskom. vyhod: luchshee S i nomer okna dlya + i -; zatem piki
-int okna(const f32*A,const f32*U,const f32*Bv,const f32*M,int G,int H,int W,const int*wp,const int*wq,int nw,const f32*Tr7,f32 por,f32 dol,int kraj,int mx,int*py,int*px,int*pz,int*pw,f32*ps,f32*pu){
+int okna(const f32*A,const f32*U,const f32*Bv,const f32*M,int G,int H,int W,const int*wp,const int*wq,int nw,const f32*Tr7,f32 por,f32 dol,f32 mmin,int kraj,int mx,int*py,int*px,int*pz,int*pw,f32*ps,f32*pu){
     int64_t HW=(int64_t)H*W; int W2=(W+15)&~15; std::vector<f32> cb((size_t)W2*(G+1)*4+64),S2[2]; std::vector<uint8_t> ok[2]; f32*p=(f32*)(((uintptr_t)cb.data()+63)&~(uintptr_t)63); for(int s=0;s<2;s++){S2[s].assign(HW,-9.f); ok[s].assign(HW,0);}
     auto C=[&](int m,int g){return p+(size_t)W2*(m*(G+1)+g);}; std::vector<f32> bs((size_t)W2*6+64); f32*q=(f32*)(((uintptr_t)bs.data()+63)&~(uintptr_t)63),*b0=q,*b1=q+W2; int32_t*i0=(int32_t*)(q+2*(size_t)W2),*i1=(int32_t*)(q+3*(size_t)W2);
     const f32*src[4]={A,U,Bv,M}; int np=0;
     for(int y=0;y<H;y++){int64_t o=(int64_t)y*W; for(int m=0;m<4;m++){memset(C(m,0),0,W2*4); for(int g=0;g<G;g++){const f32*s=src[m]+g*HW+o,*a=C(m,g); f32*b=C(m,g+1); for(int x=0;x<W;x++)b[x]=a[x]+s[x];}}
         for(int x=0;x<W;x++){b0[x]=-9;b1[x]=-9;i0[x]=0;i1[x]=0;}
-        for(int w=0;w<nw;w++){const f32*ap=C(0,wp[w]),*aq=C(0,wq[w]),*bp=C(2,wp[w]),*bq=C(2,wq[w]),*mp=C(3,wp[w]),*mq=C(3,wq[w]); for(int x=0;x<W;x++){f32 b=bq[x]-bp[x]; f32 s=(mq[x]-mp[x])>=3.5f&&b>1e-20f?(aq[x]-ap[x])/std::sqrt(b>1e-20f?b:1e-20f):0.f; int k=s>b0[x]; b0[x]=k?s:b0[x]; i0[x]=k?w:i0[x]; k=-s>b1[x]; b1[x]=k?-s:b1[x]; i1[x]=k?w:i1[x];}}
-        for(int z=0;z<2;z++){const f32*b=z?b1:b0; const int32_t*ii=z?i1:i0; f32 zn=z?-1.f:1.f; f32*o2=&S2[z][o]; uint8_t*oo=&ok[z][o]; for(int x=0;x<W;x++){if(b[x]>por){int w=ii[x]; f32 B_=std::max(C(2,wq[w])[x]-C(2,wp[w])[x],1e-20f),un=zn*(C(1,wq[w])[x]-C(1,wp[w])[x]); o2[x]=b[x]+1e-3f*std::min(std::max(un/std::sqrt(B_),0.f),2000.f); oo[x]=(un/B_>dol*Tr7[o+x])?1:2;} else o2[x]=b[x];}}
+        for(int w=0;w<nw;w++){const f32*ap=C(0,wp[w]),*aq=C(0,wq[w]),*bp=C(2,wp[w]),*bq=C(2,wq[w]),*mp=C(3,wp[w]),*mq=C(3,wq[w]); for(int x=0;x<W;x++){f32 b=bq[x]-bp[x]; f32 s=(mq[x]-mp[x])>=mmin&&b>1e-20f?(aq[x]-ap[x])/std::sqrt(b>1e-20f?b:1e-20f):0.f; int k=s>b0[x]; b0[x]=k?s:b0[x]; i0[x]=k?w:i0[x]; k=-s>b1[x]; b1[x]=k?-s:b1[x]; i1[x]=k?w:i1[x];}}
+        for(int z=0;z<2;z++){const f32*b=z?b1:b0; const int32_t*ii=z?i1:i0; f32 zn=z?-1.f:1.f; f32*o2=&S2[z][o]; uint8_t*oo=&ok[z][o]; for(int x=0;x<W;x++){if(b[x]>por){int w=ii[x]; f32 B_=std::max(C(2,wq[w])[x]-C(2,wp[w])[x],1e-20f),un=zn*(C(1,wq[w])[x]-C(1,wp[w])[x]); o2[x]=b[x]+5.f*std::log10(1.f+std::max(un/std::sqrt(B_),0.f)); oo[x]=(un/B_>dol*Tr7[o+x])?1:2;} else o2[x]=b[x];}}
     }
     for(int z=0;z<2;z++){std::vector<std::pair<f32,int64_t>> L; const f32*s=S2[z].data(); const uint8_t*oo=ok[z].data();
         for(int y=std::max(kraj,2);y<H-std::max(kraj,2);y++)for(int x=std::max(kraj,2);x<W-std::max(kraj,2);x++){int64_t i=(int64_t)y*W+x; if(oo[i]!=1)continue; f32 v=s[i]; int mx_=1; for(int dy=-2;dy<=2&&mx_;dy++)for(int dx=-2;dx<=2;dx++)if(s[i+dy*W+dx]>v){mx_=0;break;} if(mx_)L.push_back({-v,i});}
         std::sort(L.begin(),L.end()); if((int)L.size()>mx)L.resize(mx);
         for(auto&l:L){int64_t i=l.second; int y=i/W,x=i%W; // okno zanovo
-            f32 best=-9; int bw=0; f32 bu=0; for(int w=0;w<nw;w++){f32 a=0,b=0,m=0,u=0; for(int g=wp[w];g<wq[w];g++){a+=A[g*HW+i];b+=Bv[g*HW+i];m+=M[g*HW+i];u+=U[g*HW+i];} if(m<3.5f||b<=1e-20f)continue; f32 sg=(z?-a:a)/std::sqrt(b); if(sg>best){best=sg;bw=w;bu=u/b;}} py[np]=y;px[np]=x;pz[np]=z?-1:1;pw[np]=bw;ps[np]=best;pu[np]=bu;np++;}}
+            f32 best=-9; int bw=0; f32 bu=0; for(int w=0;w<nw;w++){f32 a=0,b=0,m=0,u=0; for(int g=wp[w];g<wq[w];g++){a+=A[g*HW+i];b+=Bv[g*HW+i];m+=M[g*HW+i];u+=U[g*HW+i];} if(m<mmin||b<=1e-20f)continue; f32 sg=(z?-a:a)/std::sqrt(b); if(sg>best){best=sg;bw=w;bu=u/b;}} py[np]=y;px[np]=x;pz[np]=z?-1:1;pw[np]=bw;ps[np]=best;pu[np]=bu;np++;}}
     return np;
 }
 }
