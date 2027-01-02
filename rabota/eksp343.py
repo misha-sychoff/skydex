@@ -1,11 +1,11 @@
 # N343 eksp343.py : tablica ekspozicij GPC1, kotorye vstretilis' v gotovyh kuskah: odin zagolovok na ekspoziciyu. python3 eksp343.py vyhod.pkl
 import os
 for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS'): os.environ.setdefault(k,'1')
-import sys,json,pickle,glob,time,numpy as np; sys.path.insert(0,'/content/nb3'); import kamera343 as KA,kat343 as KT
+import sys,json,pickle,glob,time,numpy as np; D_=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,D_); import kamera343 as KA,kat343 as KT
 from concurrent.futures import ThreadPoolExecutor
-G=KT.Kat('gaia','/content/nb3/kesh',8); K=KA.Kamera(G,'/content/nb3/kesh'); V=sys.argv[1]; T=pickle.load(open(V,'rb')) if os.path.exists(V) else {}
+os.makedirs(D_+'/kesh',exist_ok=True); G=KT.Kat('gaia',D_+'/kesh',8); K=KA.Kamera(G,D_+'/kesh'); V=sys.argv[1]; T=pickle.load(open(V,'rb')) if os.path.exists(V) else {}
 E={}
-for f in glob.glob('/content/nb3/karta/*.npz'):
+for f in glob.glob(D_+'/karta/*.npz'):
     try: m=json.loads(str(np.load(f)['meta']))
     except Exception: continue
     for k,im in zip(m['kad'],m['im']): E.setdefault(round(k[0],5),(os.path.basename(f)[:-4],im,k[1]))

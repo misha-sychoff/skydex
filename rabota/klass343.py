@@ -65,6 +65,10 @@ def tablica(p,vse=False):
     if len(W) and os.path.exists(fe) and os.path.exists(fk):
         try: import yach343 as YC; W['plya']=YC.dolya(S,W,fe,fk); W['kach']=np.where((W.plya>.67)&W.kach.isin(['A','B'])&(W.zn>0),'G',W.kach)
         except Exception as e: print('yach',repr(e)[:150],flush=True)
+    fp=d+'/posle.json'   # posleizobrazheniya yarkih zvezd iz predydushchih snimkov (posle343.py)
+    if len(W) and os.path.exists(fp):
+        try: J=json.load(open(fp)); W['pos']=[J.get(i,[0.])[0] for i in W.id]; W['kach']=np.where((W.pos>.5)&W.kach.isin(['A','B','V'])&(W.zn>0),'G',W.kach)
+        except Exception as e: print('posle',repr(e)[:150],flush=True)
     return S,W
 def ekzamen(S,SN):
     """izvestnye vspyshki 2009-2015: skol'ko vidno i skol'ko najdeno. SN - tablica nom -> mjd"""
