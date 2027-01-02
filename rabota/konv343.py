@@ -62,7 +62,7 @@ def lup(r):
         SD,_=L.stopka(D,fw); a,e=p['a'],p['e']; S=float((a/e**2).sum()/np.sqrt((1/e**2).sum())); xi=-(X+1+p['dx']-m['crpix'][0])*.25/206265; et=(Y+1+p['dy']-m['crpix'][1])*.25/206265; r0,d0=np.radians(m['crval']); q=np.cos(d0)-et*np.sin(d0); ra=float(np.degrees(r0+np.arctan2(xi,q))%360); dec=float(np.degrees(np.arctan2((np.sin(d0)+et*np.cos(d0)),np.hypot(xi,q))))
         st=np.stack([SA,SB,SD]); u=np.maximum(np.abs(st).max((1,2)),1e-6); return r['id'],dict(sh=p['sh'],d1=p['d1'],chi=p['chi'],chi0=p['chi0'],nk=len(A),nv2=len(B),Sl=S,rz=rz,nms=len(ms),sk=sk,zs=zs,eps=eps*.25,myag=float(np.mean([o[i][2] for i in A])),vneS=float((p0['a']/p0['e']**2).sum()/np.sqrt((1/p0['e']**2).sum())) if p0 else 0.,vneF=float((p0['a']/p0['e']**2).sum()/(1/p0['e']**2).sum()) if p0 else 0.,ra1=ra,de1=dec,kad=[(round(float(t[i]),4),f[i],round(float(x),2),round(float(y),2)) for i,x,y in zip(A,a,e)],ms=np.round(ms,3).tolist(),st=np.clip(st/u[:,None,None]*127,-127,127).astype(np.int8),stu=u.tolist())
     except Exception as e: return r['id'],None
-def horosho(d): return bool(.79<d['sh']<1.26 and d['d1']<max(25,.03*d['Sl']**2) and d['Sl']>7 and d['rz']<3.)
+def horosho(d): return bool(.79<d['sh']<1.26 and d['d1']<max(25,.03*d['Sl']**2) and d['Sl']>7 and d['rz']<3.+.02*d['Sl'])
 def nochi(kad):
     k=sorted(kad); G=[[k[0]]]; o=[]
     for a in k[1:]:
@@ -119,12 +119,18 @@ def main(PAP,SUD,VYH,NP,MIN):
                 if r['ok']==1: q,i=TK.query(xyz(d['ra1'],d['de1'])); r['izv']=float(q*206265); r['nom']=int(SNT[3][i]); r['dt']=float(SNT[2][i]-r['t0']); r['kr']=KR.get(r['id']); G.append(r)
                 else: r.pop('st',None)
             T2=time.time()
+            for r in D: S['R'][r['id']]=r
+            for r in S['R'].values():
+                if r['ok']==0 and 'sh' in r and horosho(r): r['ok']=1; q,i=TK.query(xyz(r['ra1'],r['de1'])); r['izv']=float(q*206265); r['nom']=int(SNT[3][i]); r['dt']=float(SNT[2][i]-r['t0'])
+            G=[r for r in S['R'].values() if r['ok']==1 and ('hP' not in r or r.get('kr') is None)]
+            for r in G:
+                if r.get('kr') is None:
+                    z=np.load(f"{PAP}/{r['c']}.npz"); m=json.loads(str(z['meta'])); t=np.array([k[0] for k in m['kad']]); b=np.array([POL.index(k[1]) for k in m['kad']],np.int8); gr=np.array([int(k[2]) if isinstance(k[2],(int,float)) else zlib.crc32(str(k[2]).encode())%30000 for k in m['kad']],np.int32); i=int(r['i']); r['kr']=(t,b,gr,z['LF'][i].copy(),z['LE'][i].copy()) if r['vid']!='n' else (t,b,gr,z['n_p'][i].copy(),z['n_e'][i].copy(),z['n_fr'][i].copy())
             if G:
                 try:
                     ra,de=[g['ra1'] for g in G],[g['de1'] for g in G]; a=kg.vokrug(ra,de,30.); b=kp.vokrug(ra,de,60.)
                     for g,x,y in zip(G,a,b): sv=abs(g['vneF'])<max(.25*abs(g['F']),0.) or g['vneS']<5; g.update(KT.pod(x,y)); g.update(KT.hozyain(y,23.9-2.5*np.log10(max(abs(g['F']),1e-3)),sv))
                 except Exception as e: print('katalogi',repr(e)[:200],flush=True)
-            for r in D: S['R'][r['id']]=r
             St=[r for r in S['R'].values() if r['ok']==1 and 'prz' not in r]; P2={c:meta_(PAP,c) for c in {r['c'] for r in St}}
             if St:
                 St.sort(key=lambda r:r['c'])
