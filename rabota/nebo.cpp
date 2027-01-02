@@ -172,7 +172,7 @@ void sid_bled(f32*Y,uint16_t*S,int N,int H,int W,const uint8_t*yark,const int*b,
         for(int j=0;j<N;j++){f32*Yj=Y+j*HW+o,*g=vv+(size_t)j*W2; uint16_t*Sj=S+j*HW+o; const f32*s0=a0+(size_t)W2*(sez[j]*5+b[j]),*s1=a1+(size_t)W2*(sez[j]*5+b[j]),*z0=t0+(size_t)W2*b[j],*z1=t1+(size_t)W2*b[j]; f32 cj=c[j];
             int x=0; for(;x+8<=W;x+=8){ __m256 d0=_mm256_sub_ps(_mm256_loadu_ps(z0+x),_mm256_loadu_ps(s0+x)),d1=_mm256_sub_ps(_mm256_loadu_ps(z1+x),_mm256_loadu_ps(s1+x)),v=_mm256_loadu_ps(g+x),Y_=_mm256_loadu_ps(Yj+x); __m256 ver=_mm256_cmp_ps(_mm256_mul_ps(d0,v),_mm256_set1_ps(1.f/300),_CMP_GT_OQ); __m256 id=_mm256_div_ps(_mm256_set1_ps(1.f),_mm256_blendv_ps(_mm256_set1_ps(1.f),d0,ver)); __m256 m=_mm256_mul_ps(d1,id),vp=_mm256_add_ps(v,id); __m256 ok=_mm256_and_ps(ver,_mm256_cmp_ps(Y_,_mm256_set1_ps(BADT),_CMP_GT_OQ)); __m256 r=_mm256_sub_ps(_mm256_mul_ps(Y_,_mm256_set1_ps(cj)),m);
                 __m256 yk8=_mm256_castsi256_ps(_mm256_cmpeq_epi32(_mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(yk+x))),_mm256_setzero_si256())); // 1 gde bledno
-                __m256 nov=_mm256_blendv_ps(_mm256_set1_ps(BAD),r,ok); _mm256_storeu_ps(Yj+x,_mm256_blendv_ps(Y_,nov,yk8)); __m128i h=_mm256_cvtps_ph(_mm256_min_ps(_mm256_sqrt_ps(vp),_mm256_set1_ps(6e4f)),0); _mm_storeu_si128((__m128i*)(Sj+x),h);}
+                __m256 nov=_mm256_blendv_ps(_mm256_set1_ps(BAD),r,ok); _mm256_storeu_ps(Yj+x,_mm256_blendv_ps(Y_,nov,yk8)); __m128i h=_mm256_cvtps_ph(_mm256_min_ps(_mm256_sqrt_ps(vp),_mm256_set1_ps(6e4f)),0); _mm_storeu_si128((__m128i*)(Sj+x),_mm_blendv_epi8(_mm_loadu_si128((const __m128i*)(Sj+x)),h,_mm_cmpeq_epi16(_mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i*)(yk+x))),_mm_setzero_si128())));}
             for(;x<W;x++)if(!yk[x]){f32 d0=z0[x]-s0[x],d1=z1[x]-s1[x],v=g[x]; int ver=d0*v>1.f/300; f32 id=ver?1/d0:1.f; int ok=ver&&Yj[x]>BADT; Yj[x]=ok?Yj[x]*cj-d1*id:BAD; Sj[x]=_cvtss_sh(std::min(std::sqrt(v+id),6e4f),0);}}
     }
 }
@@ -199,6 +199,15 @@ void psfkadr(const f32*R,const uint16_t*S,int H,int W,const f32*kv,const f32*kh,
 // dobavit' kadr v summy epohi: A - s obrezkoj 6, U - s obrezkoj 90, Bv - vesa, M - schet
 void v_epohu(const f32*a,const f32*iw,f32 ic,int64_t n,f32*A,f32*U,f32*Bv,f32*M){
     for(int64_t i=0;i<n;i++){f32 w=iw[i]*ic,z=a[i]*w; z=z!=z?0.f:z; f32 z6=z>6?6.f:(z<-6?-6.f:z),z9=z>90?90.f:(z<-90?-90.f:z); A[i]+=z6*w; U[i]+=z9*w; Bv[i]+=w*w; M[i]+=w>0?1.f:0.f;}
+}
+// odna noch': summa, vesa, hudshij kadr, schet
+void v_noch(const f32*a,const f32*iw,f32 ic,int64_t n,f32*A,f32*Bv,f32*M,f32*C){
+    for(int64_t i=0;i<n;i++){f32 w=iw[i]*ic,z=a[i]*w; z=z!=z?0.f:z; int g=w>0; A[i]+=z*w; Bv[i]+=w*w; f32 zz=g?z:1e9f; M[i]=zz<M[i]?zz:M[i]; C[i]+=g?1.f:0.f;}
+}
+int piki_noch(const f32*A,const f32*Bv,const f32*M,const f32*C,int H,int W,const f32*Tr7,f32 por,f32 mnz,f32 dol,int kraj,int mx,int*py,int*px,f32*ps,f32*pm){
+    std::vector<f32> S((size_t)H*W); std::vector<std::pair<f32,int64_t>> L; for(int64_t i=0;i<(int64_t)H*W;i++)S[i]=C[i]>1.5f&&Bv[i]>1e-20f?A[i]/std::sqrt(Bv[i]>1e-20f?Bv[i]:1e-20f):0.f;
+    for(int y=std::max(kraj,2);y<H-std::max(kraj,2);y++)for(int x=std::max(kraj,2);x<W-std::max(kraj,2);x++){int64_t i=(int64_t)y*W+x; f32 v=S[i]; if(!(v>por)||!(M[i]>mnz)||!(A[i]>dol*Tr7[i]*Bv[i]))continue; int k=1; for(int dy=-2;dy<=2&&k;dy++)for(int dx=-2;dx<=2;dx++)if(S[i+dy*W+dx]>v){k=0;break;} if(k)L.push_back({-v,i});}
+    std::sort(L.begin(),L.end()); int n=0; for(auto&l:L){if(n>=mx)break; py[n]=l.second/W; px[n]=l.second%W; ps[n]=-l.first; pm[n]=M[l.second]; n++;} return (int)L.size();
 }
 // poisk po vsem oknam epoh: A,U,B,M [G][HW] - NE nakoplennye. okna (p,q) spiskom. vyhod: luchshee S i nomer okna dlya + i -; zatem piki
 int okna(const f32*A,const f32*U,const f32*Bv,const f32*M,int G,int H,int W,const int*wp,const int*wq,int nw,const f32*Tr7,f32 por,f32 dol,int kraj,int mx,int*py,int*px,int*pz,int*pw,f32*ps,f32*pu){

@@ -12,6 +12,7 @@ LB.dekod.argtypes=[VP,L_,L_,L_,I_,VP,L_,L_,L_,I_,I_,I_,I_,I_,I_,F_,F_,I_,I_,I_,V
 LB.kletki.argtypes=[VP,I_,I_,I_,I_,I_,VP,VP]; LB.vychest.argtypes=[VP,I_,I_,VP,I_,I_,F_]; LB.mediany.argtypes=[VP,I_,I_,I_,VP,I_,VP]; LB.stopka.argtypes=[VP,I_,I_,VP,I_,VP,I_,I_,VP,VP,VP,VP]
 LB.sid_yark.argtypes=[VP,VP,I_,I_,I_,VP,I_,VP,VP,I_,VP,I_,VP,I_,I_,VP,VP,VP,VP,VP,VP,VP,VP,F_,F_]; LB.sid_bled.argtypes=[VP,VP,I_,I_,I_,VP,VP,VP,I_,VP,I_,I_,VP,VP,VP,VP]
 LB.psfkadr.argtypes=[VP,VP,I_,I_,VP,VP,VP,VP,I_,I_,VP,VP]; LB.v_epohu.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.okna.argtypes=[VP,VP,VP,VP,I_,I_,I_,VP,VP,I_,VP,F_,F_,I_,I_,VP,VP,VP,VP,VP,VP]; LB.okna.restype=I_
+LB.v_noch.argtypes=[VP,VP,F_,L_,VP,VP,VP,VP]; LB.piki_noch.argtypes=[VP,VP,VP,VP,I_,I_,VP,F_,F_,F_,I_,I_,VP,VP,VP,VP]; LB.piki_noch.restype=I_
 def p(a): return a.ctypes.data
 def sm(a,*i): return a.ctypes.data+int(np.ravel_multi_index(i+(0,)*(a.ndim-len(i)),a.shape))*a.itemsize
 LOC=threading.local()
@@ -87,14 +88,16 @@ def epohi(ti,mx=11):
 def nebo(kad,y,x,g=4):
     x0,y0=kad[0]['crpix']; c=(g+1)/2; xi=-(g*x+c-x0)*.25/3600*np.pi/180; et=(g*y+c-y0)*.25/3600*np.pi/180; D0=np.radians(kad[0]['crval'][1]); rho=np.maximum(np.hypot(xi,et),1e-12); c_=np.arctan(rho); de=np.arcsin(np.cos(c_)*np.sin(D0)+et*np.sin(c_)*np.cos(D0)/rho); ra=kad[0]['crval'][0]+np.degrees(np.arctan2(xi*np.sin(c_),rho*np.cos(D0)*np.cos(c_)-et*np.sin(D0)*np.sin(c_))); return ra%360,np.degrees(de)
 SNT=None
+def snt():
+    """vse izvestnye vspyshki 2009-2026: ra, de, mjd, nomer stroki obshchego spiska"""
+    import lzma
+    b=lzma.decompress(open(os.path.join(T_,'snm.xz'),'rb').read()); n=len(b)//12; q=np.frombuffer(b,np.uint8); d=np.cumsum(np.frombuffer(b[:4*n],'<i4').astype(np.int64)); f=lambda k: sum(q[k+i*n:k+(i+1)*n].astype(np.int64)<<(8*i) for i in range(3)); return f(4*n)/36000.,d/36000.,np.frombuffer(b[7*n:9*n],'<u2').astype(float),f(9*n)
 def mesta(kad,H,W,g):
     global SNT
-    if SNT is None:
-        try: import csv; R=list(csv.DictReader(open(os.path.join(T_,'sn.csv')))); SNT=(np.array([float(r['ra']) for r in R]),np.array([float(r['de']) for r in R]))
-        except Exception: SNT=(np.zeros(0),np.zeros(0))
-    ra,de=SNT; R0,D0=map(np.radians,kad[0]['crval']); x0,y0=kad[0]['crpix']; r,d=np.radians(ra),np.radians(de); q=np.sin(D0)*np.sin(d)+np.cos(D0)*np.cos(d)*np.cos(r-R0); k=.25/3600*np.pi/180; c=(g+1)/2
+    if SNT is None: SNT=snt()
+    ra,de,_,nom=SNT; R0,D0=map(np.radians,kad[0]['crval']); a,b_=np.searchsorted(de,[np.degrees(D0)-3.2,np.degrees(D0)+3.2]); ra,de,nom=ra[a:b_],de[a:b_],nom[a:b_]; x0,y0=kad[0]['crpix']; r,d=np.radians(ra),np.radians(de); q=np.sin(D0)*np.sin(d)+np.cos(D0)*np.cos(d)*np.cos(r-R0); k=.25/3600*np.pi/180; c=(g+1)/2
     with np.errstate(all='ignore'): xi=np.cos(d)*np.sin(r-R0)/q; et=(np.cos(D0)*np.sin(d)-np.sin(D0)*np.cos(d)*np.cos(r-R0))/q
-    x=(x0-xi/k-c)/g; y=(y0+et/k-c)/g; j=np.flatnonzero((q>.9)&(x>8)&(x<W-9)&(y>8)&(y<H-9)); return j,y[j],x[j]
+    x=(x0-xi/k-c)/g; y=(y0+et/k-c)/g; j=np.flatnonzero((q>.9)&(x>8)&(x<W-9)&(y>8)&(y<H-9)); return nom[j],y[j],x[j]
 class Kusok:
     """odin kusok neba v pamyati"""
     def __init__(s,y,g=4,pot=8,U=None):
@@ -163,13 +166,26 @@ class Kusok:
             P=psf7(s.see[i]); KR[i]=rang2(P)+rang2(P*P); z=[]
             for y0 in range(20,H-40,max(1,(H-60)//8)): LB.psfkadr(sm(s.Y,i),sm(s.S,i),H,W,*[p(k) for k in KR[i]],y0,y0+10,p(a),p(iw)); q=(a[:10]*iw[:10])[(iw[:10]>0)&tem[y0:y0+10]]; z.append(q[::3])
             z=np.concatenate(z); s.ic[i]=1/max(float(1.4826*np.median(np.abs(z))),.9) if len(z)>1000 else 1.
+        No=[np.empty((H,W),np.float32) for _ in range(4)]; s.noch=[]
+        def konec(J):
+            if len(J)<2: return
+            m_=400; py,px=np.empty(m_,np.int32),np.empty(m_,np.int32); ps,pm=np.empty(m_,np.float32),np.empty(m_,np.float32); n=LB.piki_noch(*[p(q) for q in No],H,W,p(Tr7),8.5,3.5,.5,12,m_,p(py),p(px),p(ps),p(pm)); k=min(n,m_)
+            if k: s.noch.append((list(J),n,py[:k].astype(int),px[:k].astype(int),ps[:k].copy(),pm[:k].copy()))
         for se in range(int(s.sez.max())+1):
-            I=np.flatnonzero(s.sez==se)
-            if len(I)<4: continue
-            I=I[np.argsort(s.t[I])]; ep=epohi(s.t[I]); G=int(ep.max())+1; M=np.zeros((4,G,H,W),np.float32)
-            for i,e in zip(I,ep):
+            I=np.flatnonzero(s.sez==se); I=I[np.argsort(s.t[I])]; mnogo=len(I)>=4; J=[]
+            if mnogo: ep=epohi(s.t[I]); G=int(ep.max())+1; M=np.zeros((4,G,H,W),np.float32)
+            for n_,i in enumerate(I):
+                if J and s.t[i]-s.t[J[0]]>.6: konec(J); J=[]
+                par=(n_+1<len(I) and s.t[I[n_+1]]-s.t[i]<.6) or bool(J)
+                if par and not J: No[0][:]=0; No[1][:]=0; No[2][:]=1e9; No[3][:]=0
+                if not (par or mnogo): continue
                 for y0 in range(0,H,blk):
-                    y1=min(H,y0+blk); LB.psfkadr(sm(s.Y,i),sm(s.S,i),H,W,*[p(k) for k in KR[i]],y0,y1,p(a),p(iw)); LB.v_epohu(p(a),p(iw),float(s.ic[i]),(y1-y0)*W,*[sm(M,m,int(e),y0) for m in range(4)])
+                    y1=min(H,y0+blk); LB.psfkadr(sm(s.Y,i),sm(s.S,i),H,W,*[p(k) for k in KR[i]],y0,y1,p(a),p(iw)); nn=(y1-y0)*W
+                    if mnogo: LB.v_epohu(p(a),p(iw),float(s.ic[i]),nn,*[sm(M,m,int(ep[n_]),y0) for m in range(4)])
+                    if par: LB.v_noch(p(a),p(iw),float(s.ic[i]),nn,*[sm(q,y0) for q in No])
+                if par: J.append(int(i))
+            konec(J)
+            if not mnogo: continue
             WW=[(a_,b_) for a_ in range(G) for b_ in range(a_+1,G+1) if ((ep>=a_)&(ep<b_)).sum()>=4]
             if not WW: continue
             wp=np.array([w[0] for w in WW],np.int32); wq=np.array([w[1] for w in WW],np.int32); py,px,pz,pw=(np.empty(2*mk,np.int32) for _ in range(4)); ps,pu=(np.empty(2*mk,np.float32) for _ in range(2)); n=LB.okna(sm(M,0),sm(M,1),sm(M,2),sm(M,3),G,H,W,p(wp),p(wq),len(WW),p(Tr7),por,.04,12,mk,p(py),p(px),p(pz),p(pw),p(ps),p(pu)); out.append((se,I,ep,WW,py[:n].astype(int),px[:n].astype(int),pz[:n].copy(),pw[:n].copy(),ps[:n].copy())); del M
@@ -190,7 +206,7 @@ class Kusok:
                 R0=np.where(oi,R,0.).astype(np.float64); S2=Sg.astype(np.float64); v=(oi&okn[:,:,None,None])/S2**2; sv=np.maximum(v.sum(0),1e-20); st=zn[:,None,None]*(R0*v).sum(0)/sv; wf=wy**2; Pm=np.einsum('ic,isyx->csyx',wf/np.maximum(wf.sum(0),1e-20),PS,optimize=True); st_=st-np.median(st.reshape(n,-1),1)[:,None,None]; cs=np.einsum('cyx,csyx->cs',st_,Pm,optimize=True)/np.sqrt(np.maximum((st_**2).sum((1,2))[:,None]*(Pm**2).sum((2,3)),1e-20)); js=cs.argmax(1); cc=cs[np.arange(n),js]; sd=np.array(SDV)[js]; P=PS[:,js]; q_=oi/S2; u=R0/S2*oi; am=(u*P*q_).sum((2,3))/np.maximum(((P*q_)**2).sum((2,3)),1e-20); mod=am[:,:,None,None]*P*q_; kv=wy>0
                 def h(a):
                     with np.errstate(all='ignore'): return np.nanmedian(np.where(kv,a[...,2:9,2:9].mean((2,3)),nan),0)
-                hi=h((u-mod)**2/(1+(.15*mod)**2)); hi0=h(u**2); flg=((s.Fl[np.asarray(I)[:,None,None,None],Yg[None][...,4:7,4:7],Xg[None][...,4:7,4:7]]/16.).mean((2,3))*kv).sum(0)/np.maximum(kv.sum(0),1)
+                hi=h((u-mod)**2/(1+(.15*mod)**2)); hi0=h(u**2); flg=((s.Fl[np.asarray(I)[:,None,None,None],Yg[None,:,4:7],Xg[None,:,:,4:7]]/16.).mean((2,3))*kv).sum(0)/np.maximum(kv.sum(0),1)
                 for e_ in L:
                     for jj in np.flatnonzero(np.hypot(y-e_['y'],x-e_['x'])<2.6): e_.setdefault('pr',[]).append((se,int(zn[jj]),int(y[jj]),int(x[jj]),[round(float(v_[jj]),2) for v_ in (S,cn,mn,cc,hi,hi0,sd[:,0],sd[:,1],flg,nk,z3)]))
                 jj=np.flatnonzero((cc>.45)&(hi<2.6)&(flg<.5))
@@ -200,12 +216,31 @@ class Kusok:
                 for k,e_ in enumerate(L):
                     d_=np.hypot(y-e_['y'],x-e_['x'])<2.6
                     if not d_.any(): continue
-                    zs=1 if e_.get('am',1.)>0 else -1; zz=C['zn']; ok=(zz>0)&(se>=e_['i']) if e_['v']=='sn' else ((zz==zs)&(se==e_['i']) if e_['kl']=='sezon' else zz==(zs if se>=e_['i'] else -zs)); vi[d_]=np.where(ok[d_],k,-2)
+                    zs=1 if e_.get('am',1.)>0 else -1; zz=C['zn']; ok=(zz>0)&(se>=e_['i']) if e_['v'] in ('sn','fl') else ((zz==zs)&(se==e_['i']) if e_['kl']=='sezon' else zz==(zs if se>=e_['i'] else -zs)); vi[d_]=np.where(ok[d_],k,-2)
                 C['vl']=vi; VS.append(C)
         V={k:np.concatenate([c[k] for c in VS]) for k in VS[0]} if VS else {}
         if VS: V['ra'],V['de']=nebo(s.kad,V['y'].astype(float),V['x'].astype(float),s.g)
         return V,(np.concatenate(LF) if LF else np.zeros((0,N),np.float16)),(np.concatenate(LE) if LE else np.zeros((0,N),np.float16))
-def vlozhit(s,rng,nsn=70,nzv=50):
+    def ocenit_noch(s,L=()):
+        """vspyshki odnoj nochi: dva i bolee kadra podryad, forma tochki, chto tam bylo v ostal'noe vremya"""
+        VS=[]; N=s.N; al=np.arange(N)
+        for J,nv,y,x,S,mz in s.noch:
+            I=np.array(J); R,Sg,oi,Yg,Xg=s.shtamp(I,y,x,5); f,w=s.lokalno(I,y,x,R,Sg,oi); PS=np.stack([setka(s.see[i]) for i in I]); R0=np.where(oi,R,0.).astype(np.float64); S2=Sg.astype(np.float64); v=oi/S2**2; sv=np.maximum(v.sum(0),1e-20); st=(R0*v).sum(0)/sv; wf=w**2; n=len(y); Pm=np.einsum('ic,isyx->csyx',wf/np.maximum(wf.sum(0),1e-20),PS,optimize=True); st_=st-np.median(st.reshape(n,-1),1)[:,None,None]; cs=np.einsum('cyx,csyx->cs',st_,Pm,optimize=True)/np.sqrt(np.maximum((st_**2).sum((1,2))[:,None]*(Pm**2).sum((2,3)),1e-20)); js=cs.argmax(1); cc=cs[np.arange(n),js]; kp=cc>.5
+            if not kp.any(): continue
+            q=np.flatnonzero(kp); y,x,S,mz,cc,js=y[q],x[q],S[q],mz[q],cc[q],js[q]; n=len(q); f,w=f[:,q],w[:,q]; R0,S2,oi,st=R0[:,q],S2[:,q],oi[:,q],st[q]; Yg,Xg=Yg[q],Xg[q]; sd=np.array(SDV)[js]; P=PS[:,js]; q_=oi/S2; u=R0/S2*oi; am=(u*P*q_).sum((2,3))/np.maximum(((P*q_)**2).sum((2,3)),1e-20); mod=am[:,:,None,None]*P*q_; kv=w>0
+            def h(a):
+                with np.errstate(all='ignore'): return np.nan_to_num(np.nanmax(np.where(kv,a[...,2:9,2:9].mean((2,3)),np.nan),0),nan=99.)
+            hi=h((u-mod)**2/(1+(.15*mod)**2)); hi0=h(u**2); flg=((s.Fl[I[:,None,None,None],Yg[None,:,4:7],Xg[None,:,:,4:7]]/16.).mean((2,3))*kv).sum(0)/np.maximum(kv.sum(0),1); j=np.flatnonzero((hi<4)&(flg<.5))
+            if not len(j): continue
+            y,x=y[j],x[j]; fa,wa=s.lokalno(al,y,x); vn=np.ones(N,bool); vn[I]=False; blz=np.abs(s.t-s.t[I].mean())<15; W2=wa**2
+            def sr(m): B=(W2*m[:,None]).sum(0); return (fa*W2*m[:,None]).sum(0)/np.maximum(B,1e-20),1/np.sqrt(np.maximum(B,1e-20))
+            F,sF=sr(~vn); fo,so=sr(vn&~blz); fb,sb=sr(vn&blz); gI=np.unique(s.gn[I]); fg,sg=sr(vn&np.isin(s.gn,gI)); fc,sc=sr(vn&np.isin(s.b,s.b[I])); p4=np.full((len(j),6),np.nan,np.float32); e4=p4.copy(); m4=min(6,len(I)); p4[:,:m4]=f[:m4,j].T; e4[:,:m4]=w[:m4,j].T; fr=np.full((len(j),6),-1,np.int16); fr[:,:m4]=I[:m4]; zo=np.where(vn[:,None],fa*wa,0.); C=dict(y=y,x=x,S=S[j],mz=mz[j],cc=cc[j],hi=hi[j],hi0=hi0[j],dy=sd[j,0],dx=sd[j,1],fl=flg[j],n=np.full(len(j),len(I)),nv=np.full(len(j),nv),F=F,sF=sF,fo=fo,so=so,fb=fb,sb=sb,fg=fg,sg=sg,fc=fc,sc=sc,zmx=zo.max(0),zmn=zo.min(0),T=s.Tp[y,x],Ty=s.Ty[y,x],ng=np.full(len(j),len(gI))); C={a_:np.asarray(b_,np.float32) for a_,b_ in C.items()}; C['t']=np.full(len(j),s.t[I].min()); C['p']=p4; C['e']=e4; C['fr']=fr; C['Tb']=s.T[:,y,x].T; C['st']=st[j].astype(np.float16); vi=np.full(len(j),-1)
+            for k,e_ in enumerate(L): vi[np.hypot(y-e_['y'],x-e_['x'])<2.6]=k
+            C['vl']=vi; VS.append(C)
+        V={k:np.concatenate([c[k] for c in VS]) for k in VS[0]} if VS else {}
+        if VS: V['ra'],V['de']=nebo(s.kad,V['y'].astype(float),V['x'].astype(float),s.g)
+        return V
+def vlozhit(s,rng,nsn=70,nzv=50,nfl=25):
     """podsadki: vspyshki i zvezdy, menyayushchie blesk. posle pervoj stopki, v kalibrovannyh edinicah"""
     H,W,N=s.H,s.W,s.N; D={i:[] for i in range(N)}; L=[]; t=s.t; sz=s.sez; gn=s.gn; m=s.med; s0=np.array([1/np.sqrt(np.median(s.S0[c][s.S0[c]>0])) if s.nb[c] and (s.S0[c]>0).any() else 1e9 for c in range(5)]); sn=(m/s0[:,None,None]).max(0); pk_=sn==maximum_filter(sn,5); br=np.argwhere(pk_&(sn>300)); ist=np.argwhere(pk_&(sn>8)&(sn<200)); zv=np.argwhere(pk_&(sn>30)&(sn<1500)); SZ=[a for a in range(sz.max()+1) if (sz==a).sum()>=5 and len(set(gn[sz==a]))>=2]
     if not SZ: return L
@@ -235,11 +270,24 @@ def vlozhit(s,rng,nsn=70,nzv=50):
         a=int(SZ[rng.integers(len(SZ))]); nav=rng.random()<.4; I=np.flatnonzero(sz>=a if nav else sz==a); am=float(rng.choice([-1,-1,-.6,-.4,.4,.7,1.5])); pk=np.maximum(m[:,q[0],q[1]],0)/p0
         for i in I: dob(int(i),y,x,am*pk[s.b[i]])
         L.append(dict(v='zv',kl='navsegda' if nav else 'sezon',y=y,x=x,i=a,mag=float(23.9-2.5*np.log10(max(pk.max(),.01))),am=am))
+    o=np.argsort(t); nochi=[]; k=[int(o[0])]
+    for a,b in zip(o[:-1],o[1:]):
+        if t[b]-t[k[0]]<.6: k.append(int(b))
+        else: nochi.append(k); k=[int(b)]
+    nochi=[k for k in nochi+[k] if len(k)>1]
+    for j in range(nfl if nochi else 0):
+        for _ in range(60):
+            y,x=rng.uniform(26,H-26),rng.uniform(26,W-26)
+            if svob(y,x): break
+        else: continue
+        k=nochi[rng.integers(len(nochi))]; mg=rng.uniform(17.5,21.8)
+        for i in k: dob(i,y,x,10**(.4*(23.9-mg)))
+        L.append(dict(v='fl',kl='noch',y=y,x=x,i=int(sz[k[0]]),mag=mg,k=k))
     s.Dv=D; return L
 def obrabot(y,vyh,g=4,vlozh=True,pot=8,K=12,U=None,tiho=True):
     T=[time.time()]; s=Kusok(y,g,pot,U); T.append(time.time()); s.stopki(); s.kalib(); s.stopki(); T.append(time.time()); L=[]; nm=f"{y['c']}_{y['s']:03d}.npz"
     if vlozh: L=vlozhit(s,np.random.default_rng(sum(map(ord,nm)))); s.stopki()
-    T.append(time.time()); s.razlozhit(K); T.append(time.time()); out=s.poisk(); T.append(time.time()); V,LF,LE=s.ocenit(out,L); mj,my,mx=mesta(s.kad,s.H,s.W,g); M_=dict(M_j=mj,M_y=my,M_x=mx)
+    T.append(time.time()); s.razlozhit(K); T.append(time.time()); out=s.poisk(); T.append(time.time()); V,LF,LE=s.ocenit(out,L); V1=s.ocenit_noch(L); mj,my,mx=mesta(s.kad,s.H,s.W,g); M_=dict(M_j=mj,M_y=my,M_x=mx)
     if len(mj): yi,xi=np.round(my).astype(int),np.round(mx).astype(int); f,w=s.lokalno(np.arange(s.N),yi,xi); M_.update(M_f=f.T.astype(np.float16),M_w=w.T.astype(np.float16),M_T=s.Tp[yi,xi])
     if L: # ideal'naya sila podsadok
         f,w=s.lokalno(np.arange(s.N),np.array([int(round(e['y'])) for e in L]),np.array([int(round(e['x'])) for e in L]))
@@ -247,10 +295,10 @@ def obrabot(y,vyh,g=4,vlozh=True,pot=8,K=12,U=None,tiho=True):
             a,b=int(round(e['y'])),int(round(e['x'])); ist=np.array([sum(q[2] for q in s.Dv[i] if q[0]==a and q[1]==b) for i in range(s.N)])
             for se in range(s.sez.max()+1):
                 if not (e['i']==se or (e['v']=='zv' and e['kl']=='navsegda' and se>=e['i'])): continue
-                I=s.sez==se; z=ist[I]*w[I,k]; po={}; [po.__setitem__(int(q),po.get(int(q),0)+v**2) for q,v in zip(s.gn[I],z)]; e.setdefault('dg',[]).append((se,round(float(np.sqrt((z**2).sum())),1),int((np.abs(z)>3).sum()),sum(v>20 for v in po.values()),len(set(s.gn[I].tolist()))))
-    nash=set(int(v) for v in V.get('vl',[]) if v>=0); Lo=[dict(v=e['v'],kl=e['kl'],mag=round(e['mag'],2),am=e.get('am',1.),i=e['i'],y=round(e['y'],1),x=round(e['x'],1),nash=j in nash,dg=e.get('dg'),pr=e.get('pr')) for j,e in enumerate(L)]; T.append(time.time())
-    meta=dict(nm=nm,y=y,N=s.N,K=s.K,g=g,nc0=s.nc0,cpu=1,yark=round(s.dyark,3),osh=len([1 for o in s.osh if o[1]!='pusto']),mb=round(s.mb),kad=[(round(k['mjd'],4),k['f'],int(g_),round(k['see'],2)) for k,g_ in zip(s.kad,s.gn)],im=[k['im'] for k in s.kad],kk=[float(k['k']*k.get('c',1.)) for k in s.kad],crval=s.kad[0]['crval'],crpix=s.kad[0]['crpix'],sez=[(round(float(s.t[s.sez==a].min()),1),round(float(s.t[s.sez==a].max()),1),int((s.sez==a).sum())) for a in range(s.sez.max()+1)],L=Lo,sek=[round(b-a,1) for a,b in zip(T[:-1],T[1:])])
-    np.savez_compressed(vyh+'.ch.npz',meta=json.dumps(meta,default=float),LF=LF,LE=LE,**M_,**{'v_'+k:v for k,v in V.items()}); os.replace(vyh+'.ch.npz',vyh); return meta,len(V.get('y',[])),s
+                I=s.sez==se if e['v']!='fl' else np.isin(np.arange(s.N),e['k']); z=ist[I]*w[I,k]; po={}; [po.__setitem__(int(q),po.get(int(q),0)+v**2) for q,v in zip(s.gn[I],z)]; e.setdefault('dg',[]).append((se,round(float(np.sqrt((z**2).sum())),1),int((np.abs(z)>3).sum()),sum(v>20 for v in po.values()),len(set(s.gn[I].tolist()))))
+    nash=set(int(v) for v in V.get('vl',[]) if v>=0)|set(int(v) for v in V1.get('vl',[]) if v>=0 and L[int(v)]['v']=='fl'); Lo=[dict(v=e['v'],kl=e['kl'],mag=round(e['mag'],2),am=e.get('am',1.),i=e['i'],y=round(e['y'],1),x=round(e['x'],1),nash=j in nash,dg=e.get('dg'),pr=e.get('pr')) for j,e in enumerate(L)]; T.append(time.time())
+    meta=dict(nm=nm,y=y,N=s.N,K=s.K,g=g,nc0=s.nc0,cpu=1,yark=round(s.dyark,3),osh=len([1 for o in s.osh if o[1]!='pusto']),osh_=[o for o in s.osh if o[1]!='pusto'][:20],gr=[round(float(q),3) for q in s.g_],nn=[(round(float(s.t[q[0]].min()),2),len(q[0]),q[1]) for q in s.noch],mb=round(s.mb),kad=[(round(k['mjd'],4),k['f'],int(g_),round(k['see'],2)) for k,g_ in zip(s.kad,s.gn)],im=[k['im'] for k in s.kad],kk=[float(k['k']*k.get('c',1.)) for k in s.kad],crval=s.kad[0]['crval'],crpix=s.kad[0]['crpix'],sez=[(round(float(s.t[s.sez==a].min()),1),round(float(s.t[s.sez==a].max()),1),int((s.sez==a).sum())) for a in range(s.sez.max()+1)],L=Lo,sek=[round(b-a,1) for a,b in zip(T[:-1],T[1:])])
+    np.savez_compressed(vyh+'.ch.npz',meta=json.dumps(meta,default=float),LF=LF,LE=LE,**M_,**{'v_'+k:v for k,v in V.items()},**{'n_'+k:v for k,v in V1.items()}); os.replace(vyh+'.ch.npz',vyh); return meta,(len(V.get('y',[])),len(V1.get('y',[]))),s
 def rabotnik(a):
     SP,pap,n0,n1,vl,pot,num=a; import random; t0=time.time(); k=0
     for i in range(n0,n1):
@@ -258,13 +306,13 @@ def rabotnik(a):
         if os.path.exists(v): continue
         try: os.close(os.open(v+'.zanyato',os.O_CREAT|os.O_EXCL))
         except FileExistsError: continue
-        try: m,n,s=obrabot(y,v,vlozh=vl,pot=pot); del s; k+=1; print(time.strftime('%H:%M:%S',time.gmtime()),num,m['nm'],'kadrov',m['N'],'osh',m['osh'],'yark',m['yark'],'pikov',m['nc0'],'kand',n,'sek',m['sek'],round(sum(m['sek'])),flush=True)
+        try: m,n,s=obrabot(y,v,vlozh=bool(vl) and (sum(map(ord,y['c']))*7+y['s'])%vl==0,pot=pot); del s; k+=1; print(time.strftime('%H:%M:%S',time.gmtime()),num,m['nm'],'kadrov',m['N'],'osh',m['osh'],'yark',m['yark'],'pikov',m['nc0'],'kand',n,'sek',m['sek'],round(sum(m['sek'])),flush=True)
         except Exception as e:
             import traceback; np.savez(v,osh=repr(e)[:200]); print('OSHIBKA',y,repr(e)[:200],traceback.format_exc()[-300:].replace('\n',' | '),flush=True)
 def main():
     import multiprocessing as mp
     SP=json.load(open(sys.argv[1])); pap=sys.argv[2]; n0,n1,np_=map(int,sys.argv[3:6]); vl=int(sys.argv[6]) if len(sys.argv)>6 else 1; pot=int(sys.argv[7]) if len(sys.argv)>7 else 8; os.makedirs(pap,exist_ok=True)
-    P=[mp.get_context('fork').Process(target=rabotnik,args=((SP,pap,n0,min(n1,len(SP)),bool(vl),pot,i),)) for i in range(np_)]
+    P=[mp.get_context('fork').Process(target=rabotnik,args=((SP,pap,n0,min(n1,len(SP)),vl,pot,i),)) for i in range(np_)]
     for q in P: q.start(); time.sleep(3)
     for q in P: q.join()
     print('KONEC',flush=True)
